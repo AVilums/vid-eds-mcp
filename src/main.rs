@@ -1,5 +1,10 @@
+mod config;
+mod eds;
+mod server;
+mod tools;
+
+use crate::{config::Settings, eds::Eds, server::Server};
 use rmcp::{ServiceExt, transport::stdio};
-use vid_eds_mcp::{Server, config::Settings, eds::Eds};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

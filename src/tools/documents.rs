@@ -1,4 +1,5 @@
-use crate::{Server, reply::reply};
+use super::reply;
+use crate::Server;
 use rmcp::{model::CallToolResult, tool, tool_router};
 
 #[tool_router(router = documents_router, vis = "pub(crate)")]

@@ -1,4 +1,5 @@
-use crate::{Server, reply::reply};
+use super::reply;
+use crate::Server;
 use rmcp::{handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
