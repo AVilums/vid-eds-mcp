@@ -1,0 +1,21 @@
+#[derive(Debug)]
+pub enum Error {
+    MissingKey,
+    Request,
+    Status(u16),
+    InvalidResponse,
+    TooLarge,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingKey => f.write_str("Configure VID_EDS_KEY with a valid EDS bearer token"),
+            Self::Request => f.write_str("EDS request failed"),
+            Self::Status(code) => write!(f, "EDS returned HTTP {code}"),
+            Self::InvalidResponse => f.write_str("Unexpected EDS response format"),
+            Self::TooLarge => f.write_str("EDS response exceeded the size limit"),
+        }
+    }
+}
+impl std::error::Error for Error {}
