@@ -1,2 +1,4 @@
 # vid-eds-mcp
-Model Context Protocol for Valsts Ieņēmumu Dienests
+lmao
+
+https://eds.vid.gov.lv/api/help/index
