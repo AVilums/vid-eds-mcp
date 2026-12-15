@@ -19,11 +19,14 @@ impl Server {
         &self,
         Parameters(input): Parameters<ReportDate>,
     ) -> CallToolResult {
-        reply(
-            self.0
-                .get_budget_payment_status(&input.date)
-                .await
-                .map(|report| serde_json::json!({"date":input.date,"report":report})),
-        )
+        #[derive(serde::Serialize)]
+        struct DatedReport<T> {
+            date: String,
+            report: T,
+        }
+
+        let date = input.date;
+        let result = self.0.get_budget_payment_status(&date).await;
+        reply(result.map(|report| DatedReport { date, report }))
     }
 }

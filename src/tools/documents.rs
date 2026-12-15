@@ -38,12 +38,13 @@ impl Server {
         description = "List EDS document status codes and their Latvian labels. Returns reference data only."
     )]
     async fn list_document_states(&self) -> CallToolResult {
-        reply(
-            self.0
-                .list_document_states()
-                .await
-                .map(|states| serde_json::json!({"states":states})),
-        )
+        #[derive(serde::Serialize)]
+        struct DocumentStates<T> {
+            states: Vec<T>,
+        }
+
+        let result = self.0.list_document_states().await;
+        reply(result.map(|states| DocumentStates { states }))
     }
 }
 
