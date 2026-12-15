@@ -1,6 +1,6 @@
 mod catalogue;
 pub mod documents;
-mod reports;
+pub mod reports;
 
 fn validate_date(date: &str) -> Result<(), super::Error> {
     if date.len() == 10

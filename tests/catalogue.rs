@@ -38,6 +38,7 @@ fn stdio_catalogue() {
         "list_documents",
         "get_document",
         "get_budget_payment_status",
+        "list_payment_transactions",
     ] {
         let tool = tools
             .iter()
