@@ -3,6 +3,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 
 mod catalogue;
 mod documents;
+mod reports;
 
 fn reply(result: Result<impl serde::Serialize, Error>) -> CallToolResult {
     match result {

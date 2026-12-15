@@ -10,7 +10,7 @@ pub struct Server(pub(crate) Eds);
 
 impl Server {
     fn tool_router() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
-        Self::catalogue_router() + Self::documents_router()
+        Self::catalogue_router() + Self::documents_router() + Self::reports_router()
     }
     pub fn new(eds: Eds) -> Self {
         Self(eds)
