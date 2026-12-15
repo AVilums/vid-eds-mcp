@@ -37,6 +37,9 @@ fn stdio_catalogue() {
         "list_document_states",
         "list_documents",
         "get_document",
+        "get_document_content",
+        "list_departments",
+        "list_officials",
         "get_budget_payment_status",
         "list_payment_transactions",
     ] {

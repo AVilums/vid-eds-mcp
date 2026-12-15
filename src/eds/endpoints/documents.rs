@@ -58,6 +58,8 @@ impl DocumentQuery {
 
 #[derive(Deserialize, Serialize)]
 struct Document {
+    #[serde(alias = "DokumentaVersija")]
+    version: Option<String>,
     #[serde(alias = "Id")]
     id: i32,
     #[serde(alias = "DokumentaVeids")]
@@ -82,8 +84,6 @@ struct Document {
 pub struct DocumentDetails {
     #[serde(flatten)]
     document: Document,
-    #[serde(alias = "DokumentaVersija")]
-    version: Option<String>,
     #[serde(alias = "Arhivets")]
     archived: Option<bool>,
     #[serde(alias = "ParbaudesRezultats")]
@@ -169,6 +169,146 @@ impl Eds {
 
     pub async fn list_document_states(&self) -> Result<Vec<DocumentState>, Error> {
         fetch_json(self.states_request()?, DOCUMENT_STATES_LIMIT).await
+    }
+}
+
+// Only version-specific content GETs from docs/swagger.json. EDS also uses GET for submission.
+const CONTENT_ROUTES: &[&str] = &[
+    "aamv1",
+    "anav6",
+    "andv3",
+    "andv5",
+    "anecv3",
+    "anecv4",
+    "aniav3",
+    "ankbv2",
+    "ankbv3",
+    "ankbv4",
+    "annv3",
+    "annv4",
+    "annv5",
+    "annv6",
+    "antv2",
+    "antv3",
+    "antv4",
+    "apdrgpv3",
+    "apdrgpv4",
+    "apdrkgpv3",
+    "apdrkgpv4",
+    "asprv1",
+    "bgpv4",
+    "bkgpv4",
+    "bnagpv3",
+    "bnagpv4",
+    "dac7v1",
+    "ddzv3",
+    "ddzv4",
+    "ddzv5",
+    "dk1v3",
+    "dkv4",
+    "dkv5",
+    "dkv6",
+    "drnv4",
+    "dzav2",
+    "fsndv1",
+    "gdv3",
+    "gdv4",
+    "hksv1",
+    "idijv2",
+    "iikv1",
+    "ikgpv2",
+    "inrv2",
+    "inrv3",
+    "kvkiv1",
+    "mmkv1",
+    "mnv4",
+    "mnv5",
+    "mnv6",
+    "ninav2",
+    "ninav3",
+    "nltivndv4",
+    "pfpiskv3",
+    "pfpiskv4",
+    "ppinv1",
+    "pvn3v3",
+    "pvnav2",
+    "pvngv2",
+    "pvnsv3",
+    "pvnv6",
+    "pvnv7",
+    "rogpv3",
+    "smecpv1",
+    "tnav2",
+    "tnav3",
+    "tsrnv1",
+    "uienv5",
+    "uinniv2",
+    "vasv2",
+    "zdnv3",
+    "zpsv1",
+    "zslv1",
+];
+
+fn content_route(version: &str) -> Option<&'static str> {
+    let code = version.to_ascii_lowercase();
+    let code = code.strip_prefix("dok").unwrap_or(&code);
+    if code == "vatrefundapplication" {
+        return Some("pvnav2");
+    }
+    CONTENT_ROUTES.iter().copied().find(|route| *route == code)
+}
+
+#[derive(Serialize)]
+pub struct DocumentContent {
+    id: i32,
+    version: String,
+    content: serde_json::Value,
+}
+
+fn omit_file_data(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            fields.remove("Saturs");
+            fields.remove("FileContent");
+            fields.values_mut().for_each(omit_file_data);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(omit_file_data),
+        _ => {}
+    }
+}
+
+impl Eds {
+    pub async fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
+        if id <= 0 {
+            return Err(Error::InvalidInput("Document ID must be positive"));
+        }
+        // VID may omit the version on /doc/{id} even when the list includes it.
+        let lookup = self
+            .authenticated("doc")?
+            .query(&[("id", id), ("atgrieztIerakstus", 1)]);
+        let documents: Vec<Document> = fetch_json(lookup, DEFAULT_JSON_LIMIT).await?;
+        let document =
+            documents
+                .into_iter()
+                .find(|doc| doc.id == id)
+                .ok_or(Error::InvalidInput(
+                    "No accessible EDS document with this ID",
+                ))?;
+        let version = document.version.ok_or(Error::InvalidResponse)?;
+        let route = content_route(&version).ok_or(Error::InvalidInput(
+            "No supported EDS content route for this version. Use get_document for metadata and feedback.",
+        ))?;
+        let request = self.authenticated(&format!("doc/{route}/{id}"))?;
+        let mut content: serde_json::Value = fetch_json(request, DEFAULT_JSON_LIMIT).await?;
+        if !content.is_object() {
+            return Err(Error::InvalidResponse);
+        }
+        omit_file_data(&mut content);
+        Ok(DocumentContent {
+            id,
+            version,
+            content,
+        })
     }
 }
 

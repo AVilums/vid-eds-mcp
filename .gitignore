@@ -23,3 +23,4 @@ rustc-ice-*.txt
 
 # Local swagger files
 **/swagger.json
+/docs

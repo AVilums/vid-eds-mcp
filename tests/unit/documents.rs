@@ -166,3 +166,14 @@ fn document_details_include_optional_feedback() {
     let empty: DocumentDetails = serde_json::from_value(raw).unwrap();
     assert!(empty.validation.is_none() && empty.responses.is_none());
 }
+
+#[test]
+fn content_uses_supported_routes_and_omits_file_bytes() {
+    assert_eq!(content_route("DokPVNv7"), Some("pvnv7"));
+    assert_eq!(content_route("submit"), None);
+    assert_eq!(content_route("../doc/42/submit"), None);
+    let mut content =
+        serde_json::json!({"rows":[{"Saturs":"encoded","FileContent":"encoded","amount":42}]});
+    omit_file_data(&mut content);
+    assert_eq!(content, serde_json::json!({"rows":[{"amount":42}]}));
+}

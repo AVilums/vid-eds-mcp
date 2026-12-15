@@ -35,6 +35,17 @@ impl Server {
 
     #[tool(
         annotations(read_only_hint = true),
+        description = "Read declaration fields in their original VID format by document ID. Automatically resolves the form version. Excludes attachment bytes. Some versions only support get_document metadata."
+    )]
+    async fn get_document_content(
+        &self,
+        Parameters(input): Parameters<GetDocument>,
+    ) -> CallToolResult {
+        reply(self.0.get_document_content(input.id).await)
+    }
+
+    #[tool(
+        annotations(read_only_hint = true),
         description = "List EDS document status codes and their Latvian labels. Returns reference data only."
     )]
     async fn list_document_states(&self) -> CallToolResult {

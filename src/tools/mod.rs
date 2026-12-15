@@ -16,3 +16,4 @@ fn reply(result: Result<impl serde::Serialize, Error>) -> CallToolResult {
         Err(e) => CallToolResult::error(vec![ContentBlock::text(e.to_string())]),
     }
 }
+mod organization;
