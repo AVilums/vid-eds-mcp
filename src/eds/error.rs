@@ -1,5 +1,6 @@
 #[derive(Debug)]
 pub enum Error {
+    InvalidInput(&'static str),
     MissingKey,
     Request,
     Status(u16),
@@ -10,6 +11,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidInput(message) => f.write_str(message),
             Self::MissingKey => f.write_str("Configure VID_EDS_KEY with a valid EDS bearer token"),
             Self::Request => f.write_str("EDS request failed"),
             Self::Status(code) => write!(f, "EDS returned HTTP {code}"),

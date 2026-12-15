@@ -54,6 +54,16 @@ fn stdio_catalogue() {
             .unwrap()
             .contains("VID_EDS_KEY")
     );
+    let invalid = send(
+        json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_documents","arguments":{"limit":101}}}),
+    );
+    assert_eq!(invalid["isError"], true);
+    assert!(
+        invalid["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("limit")
+    );
     child.stdin.take();
     assert!(child.wait().unwrap().success());
 }
