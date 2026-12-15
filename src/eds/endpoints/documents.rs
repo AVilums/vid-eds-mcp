@@ -1,4 +1,7 @@
-use crate::eds::{Eds, Error, client::fetch};
+use crate::eds::{
+    Eds, Error,
+    client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, fetch_json},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -40,9 +43,7 @@ impl DocumentQuery {
             .into_iter()
             .flatten()
         {
-            if date.len() != 10 || date.parse::<chrono::NaiveDate>().is_err() {
-                return Err(Error::InvalidInput("Use valid YYYY-MM-DD creation dates"));
-            }
+            super::validate_date(date)?;
         }
         if let (Some(from), Some(until)) = (&self.created_from, &self.created_until)
             && from > until
@@ -128,8 +129,7 @@ impl Eds {
     }
 
     pub async fn get_document(&self, id: i32) -> Result<DocumentDetails, Error> {
-        let bytes = fetch(self.document_request(id)?, 2 * 1024 * 1024).await?;
-        serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)
+        fetch_json(self.document_request(id)?, DEFAULT_JSON_LIMIT).await
     }
 
     fn documents_request(&self, query: &DocumentQuery) -> Result<reqwest::RequestBuilder, Error> {
@@ -138,14 +138,12 @@ impl Eds {
     }
 
     pub async fn list_documents(&self, query: DocumentQuery) -> Result<DocumentPage, Error> {
-        let bytes = fetch(self.documents_request(&query)?, 2 * 1024 * 1024).await?;
-        decode_page(&bytes, &query)
+        let documents = fetch_json(self.documents_request(&query)?, DEFAULT_JSON_LIMIT).await?;
+        document_page(documents, &query)
     }
 }
 
-fn decode_page(bytes: &[u8], query: &DocumentQuery) -> Result<DocumentPage, Error> {
-    let documents: Vec<Document> =
-        serde_json::from_slice(bytes).map_err(|_| Error::InvalidResponse)?;
+fn document_page(documents: Vec<Document>, query: &DocumentQuery) -> Result<DocumentPage, Error> {
     if documents.len() > query.limit as usize {
         return Err(Error::InvalidResponse);
     }
@@ -169,14 +167,9 @@ impl Eds {
         self.authenticated("doc/states")
     }
 
-    pub async fn document_states(&self) -> Result<Vec<DocumentState>, Error> {
-        let bytes = fetch(self.states_request()?, 64 * 1024).await?;
-        decode(&bytes)
+    pub async fn list_document_states(&self) -> Result<Vec<DocumentState>, Error> {
+        fetch_json(self.states_request()?, DOCUMENT_STATES_LIMIT).await
     }
-}
-
-fn decode(bytes: &[u8]) -> Result<Vec<DocumentState>, Error> {
-    serde_json::from_slice(bytes).map_err(|_| Error::InvalidResponse)
 }
 
 #[cfg(test)]

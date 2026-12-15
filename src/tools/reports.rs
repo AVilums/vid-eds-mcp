@@ -21,7 +21,7 @@ impl Server {
     ) -> CallToolResult {
         reply(
             self.0
-                .budget_payment_status(&input.date)
+                .get_budget_payment_status(&input.date)
                 .await
                 .map(|report| serde_json::json!({"date":input.date,"report":report})),
         )

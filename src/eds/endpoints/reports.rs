@@ -1,4 +1,7 @@
-use crate::eds::{Eds, Error, client::fetch};
+use crate::eds::{
+    Eds, Error,
+    client::{DEFAULT_JSON_LIMIT, fetch_json},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
@@ -54,20 +57,17 @@ struct Obligation {
 
 impl Eds {
     fn budget_payment_request(&self, date: &str) -> Result<reqwest::RequestBuilder, Error> {
-        let parsed = date
-            .parse::<chrono::NaiveDate>()
-            .map_err(|_| Error::InvalidInput("Use a valid YYYY-MM-DD report date"))?;
-        if date.len() != 10 || parsed.to_string() != date {
-            return Err(Error::InvalidInput("Use a valid YYYY-MM-DD report date"));
-        }
+        super::validate_date(date)?;
         Ok(self
             .authenticated("reports/budgetpaymentstatus")?
             .query(&[("datums", date)]))
     }
 
-    pub async fn budget_payment_status(&self, date: &str) -> Result<BudgetPaymentStatus, Error> {
-        let bytes = fetch(self.budget_payment_request(date)?, 2 * 1024 * 1024).await?;
-        serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)
+    pub async fn get_budget_payment_status(
+        &self,
+        date: &str,
+    ) -> Result<BudgetPaymentStatus, Error> {
+        fetch_json(self.budget_payment_request(date)?, DEFAULT_JSON_LIMIT).await
     }
 }
 

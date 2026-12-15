@@ -31,7 +31,20 @@ fn stdio_catalogue() {
     );
     send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     let tools = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
-    assert_eq!(tools["tools"][0]["annotations"]["readOnlyHint"], true);
+    let tools = tools["tools"].as_array().unwrap();
+    for name in [
+        "list_get_operations",
+        "list_document_states",
+        "list_documents",
+        "get_document",
+        "get_budget_payment_status",
+    ] {
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("Missing MCP tool {name}"));
+        assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
+    }
     for (id, args, total, path) in [
         (3, json!({}), 2, "/b"),
         (4, json!({"query":"PĀR"}), 1, "/b"),

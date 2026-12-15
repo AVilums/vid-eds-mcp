@@ -1,9 +1,12 @@
 use super::Error;
 use crate::config::Settings;
 use reqwest::{Client, RequestBuilder};
+use serde::de::DeserializeOwned;
 use std::{io::Read, sync::Arc, time::Duration};
 
-const LIMIT: usize = 16 * 1024 * 1024;
+pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
+pub(super) const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
+const SPEC_LIMIT: usize = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct Eds {
@@ -28,9 +31,9 @@ impl Eds {
         if let Some(path) = &self.settings.spec_file {
             let mut bytes = Vec::new();
             std::fs::File::open(path)
-                .and_then(|file| file.take(LIMIT as u64 + 1).read_to_end(&mut bytes))
+                .and_then(|file| file.take(SPEC_LIMIT as u64 + 1).read_to_end(&mut bytes))
                 .map_err(|_| Error::Request)?;
-            if bytes.len() > LIMIT {
+            if bytes.len() > SPEC_LIMIT {
                 return Err(Error::TooLarge);
             }
             return Ok(bytes);
@@ -38,7 +41,7 @@ impl Eds {
         fetch(
             self.http
                 .get("https://eds.vid.gov.lv/api/help/docs/default"),
-            LIMIT,
+            SPEC_LIMIT,
         )
         .await
     }
@@ -58,7 +61,15 @@ impl Eds {
     }
 }
 
-pub(super) async fn fetch(request: RequestBuilder, limit: usize) -> Result<Vec<u8>, Error> {
+pub(super) async fn fetch_json<T: DeserializeOwned>(
+    request: RequestBuilder,
+    limit: usize,
+) -> Result<T, Error> {
+    let bytes = fetch(request, limit).await?;
+    serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)
+}
+
+async fn fetch(request: RequestBuilder, limit: usize) -> Result<Vec<u8>, Error> {
     let mut response = request
         .header("Accept", "application/json")
         .send()

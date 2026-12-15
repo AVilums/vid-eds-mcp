@@ -40,7 +40,7 @@ impl Server {
     async fn list_document_states(&self) -> CallToolResult {
         reply(
             self.0
-                .document_states()
+                .list_document_states()
                 .await
                 .map(|states| serde_json::json!({"states":states})),
         )

@@ -16,13 +16,14 @@ fn states_contract() {
     );
     assert_eq!(request.headers()["authorization"], "Bearer dummy");
     assert!(request.headers()["authorization"].is_sensitive());
-    let states =
-        decode(r#"[{"Key":1,"Value":"Kļūdains"},{"Key":5,"Value":"Iesniegts"}]"#.as_bytes())
-            .unwrap();
+    let states = serde_json::from_slice::<Vec<DocumentState>>(
+        r#"[{"Key":1,"Value":"Kļūdains"},{"Key":5,"Value":"Iesniegts"}]"#.as_bytes(),
+    )
+    .unwrap();
     assert_eq!(states[0].name, "Kļūdains");
     assert_eq!(states[1].id, 5);
     assert_eq!(states[1].name, "Iesniegts");
-    assert!(decode(b"[{}]").is_err());
+    assert!(serde_json::from_slice::<Vec<DocumentState>>(b"[{}]").is_err());
 }
 
 fn query() -> DocumentQuery {
@@ -98,8 +99,8 @@ fn rejects_invalid_filters() {
 #[test]
 fn page_exposes_only_metadata() {
     let bytes=br#"[{"Id":42,"DokumentaVeids":"Example","Izveidots":"2025-01-01","StatussId":2,"Statuss":"Accepted","IrBridinajumi":false,"Papildinformacija":"private","Iesniegts":null}]"#;
-    let page = decode_page(
-        bytes,
+    let page = document_page(
+        serde_json::from_slice(bytes).unwrap(),
         &DocumentQuery {
             offset: 3,
             ..query()
@@ -109,10 +110,10 @@ fn page_exposes_only_metadata() {
     assert_eq!(page.next_offset, Some(4));
     assert_eq!(page.documents[0].id, 42);
     assert!(!serde_json::to_string(&page).unwrap().contains("private"));
-    assert_eq!(decode_page(b"[]", &query()).unwrap().next_offset, None);
+    assert_eq!(document_page(vec![], &query()).unwrap().next_offset, None);
     assert_eq!(
-        decode_page(
-            bytes,
+        document_page(
+            serde_json::from_slice(bytes).unwrap(),
             &DocumentQuery {
                 limit: 10,
                 ..query()
@@ -122,7 +123,7 @@ fn page_exposes_only_metadata() {
         .next_offset,
         None
     );
-    assert!(decode_page(b"[{}]", &query()).is_err());
+    assert!(serde_json::from_slice::<Vec<Document>>(b"[{}]").is_err());
 }
 
 #[test]
