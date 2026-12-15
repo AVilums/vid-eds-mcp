@@ -77,6 +77,42 @@ struct Document {
     has_warnings: bool,
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct DocumentDetails {
+    #[serde(flatten)]
+    document: Document,
+    #[serde(alias = "DokumentaVersija")]
+    version: Option<String>,
+    #[serde(alias = "Arhivets")]
+    archived: Option<bool>,
+    #[serde(alias = "ParbaudesRezultats")]
+    validation: Option<Validation>,
+    #[serde(alias = "SanemtasAtbildes")]
+    responses: Option<Vec<Response>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Validation {
+    #[serde(alias = "Kluda")]
+    errors: Option<Vec<String>>,
+    #[serde(alias = "Bridinajums")]
+    warnings: Option<Vec<String>>,
+    #[serde(alias = "Informacija")]
+    information: Option<Vec<String>>,
+    #[serde(alias = "Apstiprinajums")]
+    confirmations: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Response {
+    #[serde(alias = "Tips")]
+    kind: Option<String>,
+    #[serde(alias = "Datums")]
+    date: Option<String>,
+    #[serde(alias = "Teksts")]
+    text: Option<String>,
+}
+
 #[derive(Serialize)]
 pub struct DocumentPage {
     documents: Vec<Document>,
@@ -84,6 +120,18 @@ pub struct DocumentPage {
 }
 
 impl Eds {
+    fn document_request(&self, id: i32) -> Result<reqwest::RequestBuilder, Error> {
+        if id <= 0 {
+            return Err(Error::InvalidInput("Document ID must be positive"));
+        }
+        self.authenticated(&format!("doc/{id}"))
+    }
+
+    pub async fn get_document(&self, id: i32) -> Result<DocumentDetails, Error> {
+        let bytes = fetch(self.document_request(id)?, 2 * 1024 * 1024).await?;
+        serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)
+    }
+
     fn documents_request(&self, query: &DocumentQuery) -> Result<reqwest::RequestBuilder, Error> {
         query.validate()?;
         Ok(self.authenticated("doc")?.query(query))

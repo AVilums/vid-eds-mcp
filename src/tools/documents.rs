@@ -24,6 +24,15 @@ impl Server {
                 .await,
         )
     }
+
+    #[tool(
+        annotations(read_only_hint = true),
+        description = "Get metadata, validation messages and VID replies for one EDS document by ID. Excludes declaration contents and attachments."
+    )]
+    async fn get_document(&self, Parameters(input): Parameters<GetDocument>) -> CallToolResult {
+        reply(self.0.get_document(input.id).await)
+    }
+
     #[tool(
         annotations(read_only_hint = true),
         description = "List EDS document status codes and their Latvian labels. Returns reference data only."
@@ -55,4 +64,12 @@ pub struct ListDocuments {
     /// Zero-based number of records to skip.
     #[schemars(range(min = 0))]
     offset: Option<i32>,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetDocument {
+    /// Document ID returned by list_documents.
+    #[schemars(range(min = 1))]
+    id: i32,
 }

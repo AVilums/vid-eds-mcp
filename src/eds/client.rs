@@ -43,7 +43,7 @@ impl Eds {
         .await
     }
 
-    pub(super) fn authenticated(&self, path: &'static str) -> Result<RequestBuilder, Error> {
+    pub(super) fn authenticated(&self, path: &str) -> Result<RequestBuilder, Error> {
         let key = self
             .settings
             .key

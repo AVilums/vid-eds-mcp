@@ -124,3 +124,44 @@ fn page_exposes_only_metadata() {
     );
     assert!(decode_page(b"[{}]", &query()).is_err());
 }
+
+#[test]
+fn document_request_uses_only_the_numeric_id() {
+    let eds = Eds::new(Settings {
+        key: Some("dummy".into()),
+        spec_file: None,
+    })
+    .unwrap();
+    for id in [-1, 0] {
+        assert!(matches!(
+            eds.document_request(id),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+    let request = eds.document_request(42).unwrap().build().unwrap();
+    assert_eq!(request.method(), "GET");
+    assert_eq!(request.url().as_str(), "https://eds.vid.gov.lv/api/doc/42");
+    assert_eq!(request.headers()["authorization"], "Bearer dummy");
+}
+
+#[test]
+fn document_details_include_optional_feedback() {
+    let mut raw = serde_json::json!({
+        "Id":42,"DokumentaVeids":"Example","Izveidots":"2026-01-01",
+        "StatussId":7,"Statuss":"Noraidīts","IrBridinajumi":true,
+        "ParbaudesRezultats":{"Kluda":["Error"],"Bridinajums":["Warning"]},
+        "SanemtasAtbildes":[{"Tips":"Example","Datums":"2026-01-02","Teksts":"Reply"}],
+        "Papildinformacija":"private"
+    });
+    let details: DocumentDetails = serde_json::from_value(raw.clone()).unwrap();
+    let result = serde_json::to_value(details).unwrap();
+    assert_eq!(result["id"], 42);
+    assert_eq!(result["validation"]["errors"][0], "Error");
+    assert_eq!(result["validation"]["warnings"][0], "Warning");
+    assert_eq!(result["responses"][0]["text"], "Reply");
+    assert!(result.get("Papildinformacija").is_none());
+    raw["ParbaudesRezultats"] = serde_json::Value::Null;
+    raw.as_object_mut().unwrap().remove("SanemtasAtbildes");
+    let empty: DocumentDetails = serde_json::from_value(raw).unwrap();
+    assert!(empty.validation.is_none() && empty.responses.is_none());
+}
