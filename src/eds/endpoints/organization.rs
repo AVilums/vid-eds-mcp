@@ -66,13 +66,12 @@ pub struct Officials {
 }
 
 impl Eds {
-    pub async fn list_departments(&self) -> Result<Departments, Error> {
-        let departments =
-            fetch_json(self.authenticated("departments")?, DEFAULT_JSON_LIMIT).await?;
+    pub fn list_departments(&self) -> Result<Departments, Error> {
+        let departments = fetch_json(self.authenticated("departments")?, DEFAULT_JSON_LIMIT)?;
         Ok(Departments { departments })
     }
 
-    pub async fn list_officials(&self, query: OfficialQuery) -> Result<Officials, Error> {
+    pub fn list_officials(&self, query: OfficialQuery) -> Result<Officials, Error> {
         if !(1..=100).contains(&query.limit)
             || query.offset < 0
             || query.offset.checked_add(query.limit).is_none()
@@ -86,8 +85,8 @@ impl Eds {
                 "Official name must be at most 200 characters",
             ));
         }
-        let request = self.authenticated("officials")?.query(&query);
-        let officials: Vec<Official> = fetch_json(request, DEFAULT_JSON_LIMIT).await?;
+        let request = self.authenticated("officials")?.query(&query)?;
+        let officials: Vec<Official> = fetch_json(request, DEFAULT_JSON_LIMIT)?;
         if officials.len() > query.limit as usize {
             return Err(Error::InvalidResponse);
         }

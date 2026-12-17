@@ -1,33 +1,29 @@
 use super::Error;
-use crate::config::Settings;
-use reqwest::{Client, RequestBuilder};
-use serde::de::DeserializeOwned;
-use std::{io::Read, sync::Arc, time::Duration};
+use crate::{
+    config::Settings,
+    http::{Client, Reply},
+};
+use serde::{Serialize, de::DeserializeOwned};
+use std::io::{self, Read};
 
 pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
 pub(super) const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
 const SPEC_LIMIT: usize = 16 * 1024 * 1024;
 
-#[derive(Clone)]
 pub struct Eds {
     http: Client,
-    settings: Arc<Settings>,
+    settings: Settings,
 }
 
 impl Eds {
-    pub fn new(settings: Settings) -> Result<Self, Error> {
-        let http = Client::builder()
-            .timeout(Duration::from_secs(20))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| Error::Request)?;
-        Ok(Self {
-            http,
-            settings: Arc::new(settings),
-        })
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            http: Client::new("eds.vid.gov.lv"),
+            settings,
+        }
     }
 
-    pub(super) async fn specification(&self) -> Result<Vec<u8>, Error> {
+    pub(super) fn specification(&self) -> Result<Vec<u8>, Error> {
         if let Some(path) = &self.settings.spec_file {
             let mut bytes = Vec::new();
             std::fs::File::open(path)
@@ -38,15 +34,10 @@ impl Eds {
             }
             return Ok(bytes);
         }
-        fetch(
-            self.http
-                .get("https://eds.vid.gov.lv/api/help/docs/default"),
-            SPEC_LIMIT,
-        )
-        .await
+        body(self.http.get("/api/help/docs/default", None, SPEC_LIMIT))
     }
 
-    pub(super) fn authenticated(&self, path: &str) -> Result<RequestBuilder, Error> {
+    pub(super) fn authenticated(&self, path: &str) -> Result<Get<'_>, Error> {
         let key = self
             .settings
             .key
@@ -54,36 +45,42 @@ impl Eds {
             .map(str::trim)
             .filter(|k| !k.is_empty())
             .ok_or(Error::MissingKey)?;
-        Ok(self
-            .http
-            .get(format!("https://eds.vid.gov.lv/api/{path}"))
-            .bearer_auth(key))
+        Ok(Get {
+            http: &self.http,
+            path: format!("/api/{path}"),
+            key,
+        })
     }
 }
 
-pub(super) async fn fetch_json<T: DeserializeOwned>(
-    request: RequestBuilder,
-    limit: usize,
-) -> Result<T, Error> {
-    let bytes = fetch(request, limit).await?;
+// Intentionally no Debug implementation. Requests contain credentials.
+pub(super) struct Get<'a> {
+    http: &'a Client,
+    pub(super) path: String,
+    key: &'a str,
+}
+
+impl Get<'_> {
+    pub(super) fn query(mut self, query: &impl Serialize) -> Result<Self, Error> {
+        let encoded = serde_urlencoded::to_string(query).map_err(|_| Error::Request)?;
+        self.path.push('?');
+        self.path.push_str(&encoded);
+        Ok(self)
+    }
+}
+
+pub(super) fn fetch_json<T: DeserializeOwned>(request: Get<'_>, limit: usize) -> Result<T, Error> {
+    let bytes = body(request.http.get(&request.path, Some(request.key), limit))?;
     serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)
 }
 
-async fn fetch(request: RequestBuilder, limit: usize) -> Result<Vec<u8>, Error> {
-    let mut response = request
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|_| Error::Request)?;
-    if !response.status().is_success() {
-        return Err(Error::Status(response.status().as_u16()));
+fn body(reply: io::Result<Reply>) -> Result<Vec<u8>, Error> {
+    let reply = reply.map_err(|e| match e.kind() {
+        io::ErrorKind::FileTooLarge => Error::TooLarge,
+        _ => Error::Request,
+    })?;
+    match reply.status {
+        200..=299 => Ok(reply.body),
+        code => Err(Error::Status(code)),
     }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| Error::Request)? {
-        if bytes.len() + chunk.len() > limit {
-            return Err(Error::TooLarge);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }

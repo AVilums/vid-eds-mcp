@@ -26,9 +26,9 @@ pub struct Page {
 }
 
 impl Eds {
-    pub async fn list_get_operations(&self, query: &str, offset: usize) -> Result<Page, Error> {
-        let spec: Spec = serde_json::from_slice(&self.specification().await?)
-            .map_err(|_| Error::InvalidResponse)?;
+    pub fn list_get_operations(&self, query: &str, offset: usize) -> Result<Page, Error> {
+        let spec: Spec =
+            serde_json::from_slice(&self.specification()?).map_err(|_| Error::InvalidResponse)?;
         let query = query.to_lowercase();
         let mut entries = Vec::new();
         let mut total = 0;

@@ -1,0 +1,14 @@
+services:
+  vid-eds:
+    build: .
+    init: true
+    environment:
+      VID_EDS_KEY: ${VID_EDS_KEY:?Set VID_EDS_KEY}
+      VID_EDS_ACCESS_KEY: ${VID_EDS_ACCESS_KEY:?Set VID_EDS_ACCESS_KEY}
+      VID_EDS_PUBLIC_HOST: ${VID_EDS_PUBLIC_HOST:-}
+    ports:
+      - "127.0.0.1:8081:8081"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

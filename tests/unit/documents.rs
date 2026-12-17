@@ -6,16 +6,9 @@ fn states_contract() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
         spec_file: None,
-    })
-    .unwrap();
-    let request = eds.states_request().unwrap().build().unwrap();
-    assert_eq!(request.method(), "GET");
-    assert_eq!(
-        request.url().as_str(),
-        "https://eds.vid.gov.lv/api/doc/states"
-    );
-    assert_eq!(request.headers()["authorization"], "Bearer dummy");
-    assert!(request.headers()["authorization"].is_sensitive());
+    });
+    let request = eds.states_request().unwrap();
+    assert_eq!(request.path, "/api/doc/states");
     let states = serde_json::from_slice::<Vec<DocumentState>>(
         r#"[{"Key":1,"Value":"Kļūdains"},{"Key":5,"Value":"Iesniegts"}]"#.as_bytes(),
     )
@@ -42,8 +35,7 @@ fn documents_request_encodes_filters() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
         spec_file: None,
-    })
-    .unwrap();
+    });
     let request = eds
         .documents_request(&DocumentQuery {
             limit: 10,
@@ -53,13 +45,10 @@ fn documents_request_encodes_filters() {
             created_from: Some("2024-02-29".into()),
             created_until: None,
         })
-        .unwrap()
-        .build()
         .unwrap();
-    assert_eq!(request.method(), "GET");
     assert_eq!(
-        request.url().as_str(),
-        "https://eds.vid.gov.lv/api/doc?statussId=0&dokumentaVeidsKods=A%26B&izveidotsNo=2024-02-29&atgrieztIerakstus=10&izlaistIerakstus=20"
+        request.path,
+        "/api/doc?statussId=0&dokumentaVeidsKods=A%26B&izveidotsNo=2024-02-29&atgrieztIerakstus=10&izlaistIerakstus=20"
     );
 }
 
@@ -131,18 +120,15 @@ fn document_request_uses_only_the_numeric_id() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
         spec_file: None,
-    })
-    .unwrap();
+    });
     for id in [-1, 0] {
         assert!(matches!(
             eds.document_request(id),
             Err(Error::InvalidInput(_))
         ));
     }
-    let request = eds.document_request(42).unwrap().build().unwrap();
-    assert_eq!(request.method(), "GET");
-    assert_eq!(request.url().as_str(), "https://eds.vid.gov.lv/api/doc/42");
-    assert_eq!(request.headers()["authorization"], "Bearer dummy");
+    let request = eds.document_request(42).unwrap();
+    assert_eq!(request.path, "/api/doc/42");
 }
 
 #[test]

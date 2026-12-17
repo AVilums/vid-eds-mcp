@@ -1,6 +1,6 @@
 use crate::eds::{
     Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, fetch_json},
+    client::{DEFAULT_JSON_LIMIT, Get, fetch_json},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -56,18 +56,14 @@ struct Obligation {
 }
 
 impl Eds {
-    fn budget_payment_request(&self, date: &str) -> Result<reqwest::RequestBuilder, Error> {
+    fn budget_payment_request(&self, date: &str) -> Result<Get<'_>, Error> {
         super::validate_date(date)?;
-        Ok(self
-            .authenticated("reports/budgetpaymentstatus")?
-            .query(&[("datums", date)]))
+        self.authenticated("reports/budgetpaymentstatus")?
+            .query(&[("datums", date)])
     }
 
-    pub async fn get_budget_payment_status(
-        &self,
-        date: &str,
-    ) -> Result<BudgetPaymentStatus, Error> {
-        fetch_json(self.budget_payment_request(date)?, DEFAULT_JSON_LIMIT).await
+    pub fn get_budget_payment_status(&self, date: &str) -> Result<BudgetPaymentStatus, Error> {
+        fetch_json(self.budget_payment_request(date)?, DEFAULT_JSON_LIMIT)
     }
 }
 
@@ -157,15 +153,15 @@ pub struct TransactionPage {
 }
 
 impl Eds {
-    pub async fn list_payment_transactions(
+    pub fn list_payment_transactions(
         &self,
         query: TransactionQuery,
     ) -> Result<TransactionPage, Error> {
         query.validate()?;
         let request = self
             .authenticated("reports/paymenttransactions")?
-            .query(&query);
-        let mut page: TransactionPage = fetch_json(request, DEFAULT_JSON_LIMIT).await?;
+            .query(&query)?;
+        let mut page: TransactionPage = fetch_json(request, DEFAULT_JSON_LIMIT)?;
         if page.transactions.len() > query.limit as usize {
             return Err(Error::InvalidResponse);
         }

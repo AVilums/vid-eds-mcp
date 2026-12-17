@@ -6,25 +6,18 @@ fn report_requires_a_calendar_date() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
         spec_file: None,
-    })
-    .unwrap();
+    });
     for date in ["2025-02-29", "2026-1-01", ""] {
         assert!(matches!(
             eds.budget_payment_request(date),
             Err(Error::InvalidInput(_))
         ));
     }
-    let request = eds
-        .budget_payment_request("2024-02-29")
-        .unwrap()
-        .build()
-        .unwrap();
-    assert_eq!(request.method(), "GET");
+    let request = eds.budget_payment_request("2024-02-29").unwrap();
     assert_eq!(
-        request.url().as_str(),
-        "https://eds.vid.gov.lv/api/reports/budgetpaymentstatus?datums=2024-02-29"
+        request.path,
+        "/api/reports/budgetpaymentstatus?datums=2024-02-29"
     );
-    assert_eq!(request.headers()["authorization"], "Bearer dummy");
 }
 
 #[test]

@@ -1,0 +1,211 @@
+//! The client side: HTTPS requests to VID over kept-alive connections.
+
+use super::{Conn, Head, read_body, read_head};
+use rustls::{ClientConfig, ClientConnection, RootCertStore, pki_types::ServerName};
+
+use std::{
+    fmt::Write as _,
+    io::{self, BufReader, Read, Write},
+    net::{TcpStream, ToSocketAddrs},
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+const MAX_HEAD: u64 = 64 * 1024;
+
+const MAX_IDLE: usize = 4;
+/// Idle connections older than this are closed rather than reused: a
+/// network path may have dropped them without telling either end.
+const MAX_IDLE_AGE: Duration = Duration::from_secs(60);
+/// Time for each address but the last, so one unreachable address family
+/// (often IPv6) does not use up the whole request.
+const CONNECT_ATTEMPT: Duration = Duration::from_secs(5);
+
+/// A finished HTTP exchange.
+pub struct Reply {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+/// HTTPS for a single fixed origin. No redirects, cookies or proxy credentials.
+pub struct Client {
+    host: &'static str,
+    tls: Arc<ClientConfig>,
+    idle: Mutex<Vec<(Instant, BufReader<Conn>)>>,
+}
+
+impl Client {
+    pub fn new(host: &'static str) -> Self {
+        let roots = RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        // Match Barbora's ring backend. It lacks post-quantum key exchange.
+        #[allow(deprecated)]
+        let provider = rustls::crypto::ring::default_provider();
+        let config = ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        Self {
+            host,
+            tls: Arc::new(config),
+            idle: Mutex::default(),
+        }
+    }
+
+    fn request(&self, path: &str, bearer: Option<&str>) -> io::Result<String> {
+        if !path.starts_with('/') || !path.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut request = format!(
+            "GET {path} HTTP/1.1\r\nhost: {}\r\nuser-agent: vid-eds-mcp/{}\r\naccept: application/json\r\n",
+            self.host,
+            env!("CARGO_PKG_VERSION")
+        );
+        if let Some(key) = bearer {
+            if !key.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            write!(request, "authorization: Bearer {key}\r\n").unwrap();
+        }
+        request.push_str("\r\n");
+
+        Ok(request)
+    }
+
+    pub fn get(&self, path: &str, bearer: Option<&str>, limit: usize) -> io::Result<Reply> {
+        let request = self.request(path, bearer)?;
+        let until = Instant::now() + Duration::from_secs(20);
+        let mut conn = match self.take_idle() {
+            Some(conn) => conn,
+            None => self.connect(until)?,
+        };
+        // VID uses GET for some actions. Never replay a request implicitly.
+        let (reply, reusable) = exchange(&mut conn, until, &request, limit)?;
+        // Bytes past the reply would be misread as the next one.
+        if reusable && conn.buffer().is_empty() {
+            let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+            if idle.len() < MAX_IDLE {
+                idle.push((Instant::now(), conn));
+            }
+        }
+        Ok(reply)
+    }
+
+    /// An idle connection that is recent and that the server has not closed.
+    /// A closed one has something to read: its end, or a TLS alert.
+    fn take_idle(&self) -> Option<BufReader<Conn>> {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        while let Some((since, conn)) = idle.pop() {
+            let tcp = &conn.get_ref().tcp;
+            let quiet = tcp.set_nonblocking(true).is_ok()
+                && tcp
+                    .peek(&mut [0])
+                    .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock)
+                && tcp.set_nonblocking(false).is_ok();
+            if quiet && since.elapsed() < MAX_IDLE_AGE {
+                return Some(conn);
+            }
+        }
+        None
+    }
+
+    fn connect(&self, until: Instant) -> io::Result<BufReader<Conn>> {
+        let addresses: Vec<_> = (self.host, 443).to_socket_addrs()?.collect();
+        let mut failure = io::Error::from(io::ErrorKind::NotFound);
+        for (i, address) in addresses.iter().enumerate() {
+            let mut left = until.saturating_duration_since(Instant::now());
+            if i + 1 < addresses.len() {
+                left = left.min(CONNECT_ATTEMPT);
+            }
+            match TcpStream::connect_timeout(address, left.max(Duration::from_millis(1))) {
+                Ok(tcp) => {
+                    tcp.set_nodelay(true)?;
+                    let name = ServerName::try_from(self.host).map_err(io::Error::other)?;
+                    let tls = Some(
+                        ClientConnection::new(self.tls.clone(), name).map_err(io::Error::other)?,
+                    );
+                    return Ok(BufReader::new(Conn { tcp, tls, until }));
+                }
+                Err(error) => failure = error,
+            }
+        }
+        Err(failure)
+    }
+}
+
+/// Sends a request and reads its reply. Returns whether the connection can
+/// carry another request.
+fn exchange(
+    conn: &mut BufReader<Conn>,
+    until: Instant,
+    request: &str,
+    limit: usize,
+) -> io::Result<(Reply, bool)> {
+    conn.get_mut().until = until;
+    conn.get_mut().write_all(request.as_bytes())?;
+    conn.get_mut().flush()?;
+    let bad = || io::Error::from(io::ErrorKind::InvalidData);
+    let (status, head) = loop {
+        let head = read_head(conn, MAX_HEAD)?.ok_or_else(bad)?;
+        let mut parts = head.start.split(' ');
+        if !matches!(parts.next(), Some("HTTP/1.1" | "HTTP/1.0")) {
+            return Err(bad());
+        }
+        let status: u16 = parts
+            .next()
+            .filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(bad)?;
+        if status == 101 {
+            return Err(bad());
+        }
+        // Skip interim replies such as 100 Continue.
+        if !(100..200).contains(&status) {
+            break (status, head);
+        }
+    };
+    let (body, framed) = read_framed(conn, &head, status, limit)?;
+    let reply = Reply { status, body };
+    Ok((
+        reply,
+        framed && head.start.starts_with("HTTP/1.1 ") && !head.has_token("connection", "close"),
+    ))
+}
+
+/// Reads a reply body. Returns it and whether its end was marked, rather than
+/// implied by the connection closing.
+fn read_framed(
+    conn: &mut BufReader<Conn>,
+    head: &Head,
+    status: u16,
+    limit: usize,
+) -> io::Result<(Vec<u8>, bool)> {
+    let mut body = Vec::new();
+    if matches!(status, 204 | 304) {
+        return Ok((body, true));
+    }
+    if let Some(encoding) = head.header("transfer-encoding") {
+        if !encoding.eq_ignore_ascii_case("chunked")
+            || head.values("transfer-encoding").count() != 1
+            || head.header("content-length").is_some()
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        return Ok((super::read_chunked(conn, limit)?, true));
+    }
+    if let Some(length) = head.content_length()? {
+        read_body(conn, &mut body, length, limit)?;
+        return Ok((body, true));
+    }
+    conn.take(limit as u64 + 1).read_to_end(&mut body)?;
+    if body.len() > limit {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok((body, false))
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/https.rs"]
+mod tests;

@@ -1,0 +1,99 @@
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpStream,
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+const ACCESS: &str = "local-test-only-0123456789abcdef01234567";
+
+fn command() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vid-eds-mcp"));
+    cmd.current_dir("tests/fixtures")
+        .arg("serve")
+        .env("VID_EDS_KEY", "dummy")
+        .env("VID_EDS_SPEC_FILE", "spec.json")
+        .env("VID_EDS_BIND", "127.0.0.1:0")
+        .env_remove("VID_EDS_ACCESS_KEY")
+        .env_remove("VID_EDS_PUBLIC_HOST");
+    cmd
+}
+
+#[test]
+fn http_requires_a_separate_key() {
+    for key in ["", "short", ACCESS] {
+        let output = command()
+            .env("VID_EDS_KEY", ACCESS)
+            .env("VID_EDS_ACCESS_KEY", key)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(ACCESS));
+    }
+}
+
+struct Process(Child);
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn authenticated_mcp_over_http() {
+    let mut server = Process(
+        command()
+            .env("VID_EDS_ACCESS_KEY", ACCESS)
+            .env("VID_EDS_PUBLIC_HOST", "mcp.example.org")
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut line = String::new();
+    BufReader::new(server.0.stderr.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let addr = line.split_whitespace().last().unwrap();
+    let send = |host: &str, key: &str, extra: &str, body: &str| {
+        let mut tcp = TcpStream::connect(addr).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(tcp,"POST /mcp HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {key}\r\n{extra}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        let mut reply = String::new();
+        tcp.read_to_string(&mut reply).unwrap();
+        assert!(!reply.contains(ACCESS));
+        reply
+    };
+    let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    assert!(send(addr, "dummy", "", list).starts_with("HTTP/1.1 401"));
+    assert!(send("other.example.org", ACCESS, "", list).starts_with("HTTP/1.1 403"));
+    assert!(
+        send(addr, ACCESS, "Origin: https://other.example.org\r\n", list)
+            .starts_with("HTTP/1.1 403")
+    );
+    assert!(send(addr, ACCESS, "Host: localhost\r\n", list).starts_with("HTTP/1.1 400"));
+    assert!(
+        send(addr, ACCESS, "MCP-Protocol-Version: unknown\r\n", list).starts_with("HTTP/1.1 400")
+    );
+    let reply = send(
+        "mcp.example.org",
+        ACCESS,
+        "Origin: https://mcp.example.org\r\n",
+        list,
+    );
+    assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("list_documents"));
+    assert!(
+        send(
+            addr,
+            ACCESS,
+            "",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+        )
+        .starts_with("HTTP/1.1 202")
+    );
+    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_get_operations","arguments":{}}}"#;
+    let reply = send(addr, ACCESS, "", call);
+    let response: serde_json::Value =
+        serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(response["result"]["structuredContent"]["total"], 2);
+}

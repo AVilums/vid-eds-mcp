@@ -1,6 +1,6 @@
 use crate::eds::{
     Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, fetch_json},
+    client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, Get, fetch_json},
 };
 use serde::{Deserialize, Serialize};
 
@@ -121,24 +121,24 @@ pub struct DocumentPage {
 }
 
 impl Eds {
-    fn document_request(&self, id: i32) -> Result<reqwest::RequestBuilder, Error> {
+    fn document_request(&self, id: i32) -> Result<Get<'_>, Error> {
         if id <= 0 {
             return Err(Error::InvalidInput("Document ID must be positive"));
         }
         self.authenticated(&format!("doc/{id}"))
     }
 
-    pub async fn get_document(&self, id: i32) -> Result<DocumentDetails, Error> {
-        fetch_json(self.document_request(id)?, DEFAULT_JSON_LIMIT).await
+    pub fn get_document(&self, id: i32) -> Result<DocumentDetails, Error> {
+        fetch_json(self.document_request(id)?, DEFAULT_JSON_LIMIT)
     }
 
-    fn documents_request(&self, query: &DocumentQuery) -> Result<reqwest::RequestBuilder, Error> {
+    fn documents_request(&self, query: &DocumentQuery) -> Result<Get<'_>, Error> {
         query.validate()?;
-        Ok(self.authenticated("doc")?.query(query))
+        self.authenticated("doc")?.query(query)
     }
 
-    pub async fn list_documents(&self, query: DocumentQuery) -> Result<DocumentPage, Error> {
-        let documents = fetch_json(self.documents_request(&query)?, DEFAULT_JSON_LIMIT).await?;
+    pub fn list_documents(&self, query: DocumentQuery) -> Result<DocumentPage, Error> {
+        let documents = fetch_json(self.documents_request(&query)?, DEFAULT_JSON_LIMIT)?;
         document_page(documents, &query)
     }
 }
@@ -163,12 +163,12 @@ pub struct DocumentState {
 }
 
 impl Eds {
-    fn states_request(&self) -> Result<reqwest::RequestBuilder, Error> {
+    fn states_request(&self) -> Result<Get<'_>, Error> {
         self.authenticated("doc/states")
     }
 
-    pub async fn list_document_states(&self) -> Result<Vec<DocumentState>, Error> {
-        fetch_json(self.states_request()?, DOCUMENT_STATES_LIMIT).await
+    pub fn list_document_states(&self) -> Result<Vec<DocumentState>, Error> {
+        fetch_json(self.states_request()?, DOCUMENT_STATES_LIMIT)
     }
 }
 
@@ -278,15 +278,15 @@ fn omit_file_data(value: &mut serde_json::Value) {
 }
 
 impl Eds {
-    pub async fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
+    pub fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
         if id <= 0 {
             return Err(Error::InvalidInput("Document ID must be positive"));
         }
         // VID may omit the version on /doc/{id} even when the list includes it.
         let lookup = self
             .authenticated("doc")?
-            .query(&[("id", id), ("atgrieztIerakstus", 1)]);
-        let documents: Vec<Document> = fetch_json(lookup, DEFAULT_JSON_LIMIT).await?;
+            .query(&[("id", id), ("atgrieztIerakstus", 1)])?;
+        let documents: Vec<Document> = fetch_json(lookup, DEFAULT_JSON_LIMIT)?;
         let document =
             documents
                 .into_iter()
@@ -299,7 +299,7 @@ impl Eds {
             "No supported EDS content route for this version. Use get_document for metadata and feedback.",
         ))?;
         let request = self.authenticated(&format!("doc/{route}/{id}"))?;
-        let mut content: serde_json::Value = fetch_json(request, DEFAULT_JSON_LIMIT).await?;
+        let mut content: serde_json::Value = fetch_json(request, DEFAULT_JSON_LIMIT)?;
         if !content.is_object() {
             return Err(Error::InvalidResponse);
         }
