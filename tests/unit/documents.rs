@@ -5,6 +5,7 @@ use crate::config::Settings;
 fn states_contract() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
+        ..Settings::default()
     });
     let request = eds.states_request().unwrap();
     assert_eq!(request.path, "/api/doc/states");
@@ -38,6 +39,7 @@ fn query() -> DocumentQuery {
 fn documents_request_encodes_filters() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
+        ..Settings::default()
     });
     let request = eds
         .documents_request(&DocumentQuery {
@@ -59,6 +61,7 @@ fn documents_request_encodes_filters() {
 fn documents_request_separates_submission_dates_from_tax_period() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
+        ..Settings::default()
     });
     let request = eds
         .documents_request(&DocumentQuery {
@@ -183,6 +186,7 @@ fn page_exposes_only_metadata() {
 fn document_request_uses_only_the_numeric_id() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
+        ..Settings::default()
     });
     for id in [-1, 0] {
         assert!(matches!(

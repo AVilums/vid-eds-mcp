@@ -75,7 +75,7 @@ fn handle(eds: &Eds, message: &Value) -> Option<Value> {
             "_meta": {"io.modelcontextprotocol/serverInfo": server_info()}
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(tools::list()),
+        "tools/list" => Ok(tools::list(eds)),
         "tools/call" => tools::call(eds, params),
         _ => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
     };

@@ -22,6 +22,10 @@ impl Eds {
         }
     }
 
+    pub fn validation_enabled(&self) -> bool {
+        self.settings.validation_enabled
+    }
+
     pub(super) fn authenticated(&self, path: &str) -> Result<Get<'_>, Error> {
         let key = self
             .settings
@@ -52,20 +56,23 @@ impl Get<'_> {
         self.path.push_str(&encoded);
         Ok(self)
     }
+
+    pub(super) fn send(self, limit: usize) -> Result<Reply, Error> {
+        let reply = self
+            .http
+            .get(&self.path, Some(self.key), limit)
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::FileTooLarge => Error::TooLarge,
+                _ => Error::Request,
+            })?;
+        match reply.status {
+            200..=299 => Ok(reply),
+            code => Err(Error::Status(code)),
+        }
+    }
 }
 
 pub(super) fn fetch_json<T: DeserializeOwned>(request: Get<'_>, limit: usize) -> Result<T, Error> {
-    let bytes = body(request.http.get(&request.path, Some(request.key), limit))?;
-    serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)
-}
-
-fn body(reply: io::Result<Reply>) -> Result<Vec<u8>, Error> {
-    let reply = reply.map_err(|e| match e.kind() {
-        io::ErrorKind::FileTooLarge => Error::TooLarge,
-        _ => Error::Request,
-    })?;
-    match reply.status {
-        200..=299 => Ok(reply.body),
-        code => Err(Error::Status(code)),
-    }
+    let reply = request.send(limit)?;
+    serde_json::from_slice(&reply.body).map_err(|_| Error::InvalidResponse)
 }

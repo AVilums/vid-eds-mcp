@@ -1,11 +1,13 @@
 #[derive(Default)]
 pub struct Settings {
+    pub validation_enabled: bool,
     pub key: Option<String>,
 }
 
 impl Settings {
     pub fn load() -> Self {
         Self {
+            validation_enabled: std::env::var("VID_EDS_ENABLE_VALIDATION").as_deref() == Ok("true"),
             key: std::env::var("VID_EDS_KEY").ok(),
         }
     }

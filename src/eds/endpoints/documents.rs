@@ -1,3 +1,5 @@
+mod validation;
+
 use crate::eds::{
     Eds, Error,
     client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, Get, fetch_json},
@@ -113,7 +115,7 @@ pub struct DocumentDetails {
     responses: Option<Vec<Response>>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 struct Validation {
     #[serde(alias = "Kluda")]
     errors: Option<Vec<String>>,
@@ -147,12 +149,16 @@ impl Eds {
         self.authenticated(&format!("doc/{id}"))
     }
 
-    pub fn get_document(&self, id: i32) -> Result<DocumentDetails, Error> {
-        let mut details: DocumentDetails =
-            fetch_json(self.document_request(id)?, DEFAULT_JSON_LIMIT)?;
+    fn document_details(&self, id: i32) -> Result<DocumentDetails, Error> {
+        let details: DocumentDetails = fetch_json(self.document_request(id)?, DEFAULT_JSON_LIMIT)?;
         if details.document.id != id {
             return Err(Error::InvalidResponse);
         }
+        Ok(details)
+    }
+
+    pub fn get_document(&self, id: i32) -> Result<DocumentDetails, Error> {
+        let mut details = self.document_details(id)?;
         // VID sometimes supplies the version only in the list. Keep the details if that lookup fails.
         if details
             .document

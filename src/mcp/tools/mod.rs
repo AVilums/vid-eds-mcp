@@ -39,7 +39,7 @@ macro_rules! tool {
     };
 }
 
-const TOOLS: &[Tool] = &[
+const READ_TOOLS: &[Tool] = &[
     tool!(
         documents::list_documents,
         documents::ListDocuments,
@@ -123,15 +123,27 @@ const TOOLS: &[Tool] = &[
     ),
 ];
 
-pub(super) fn list() -> Value {
-    let tools: Vec<_> = TOOLS
+const VALIDATE: Tool = tool!(
+    documents::validate_document,
+    documents::ValidateDocument,
+    "Start EDS validation only after explicit user confirmation for this document. Never submits. Use get_document for existing results or pending checks. Do not retry automatically."
+);
+
+fn available(eds: &Eds) -> impl Iterator<Item = (&'static Tool, bool)> {
+    READ_TOOLS
         .iter()
-        .map(|tool| {
+        .map(|tool| (tool, true))
+        .chain(eds.validation_enabled().then_some((&VALIDATE, false)))
+}
+
+pub(super) fn list(eds: &Eds) -> Value {
+    let tools: Vec<_> = available(eds)
+        .map(|(tool, read_only)| {
             json!({
                 "name": tool.name,
                 "description": tool.description,
                 "inputSchema": (tool.schema)(),
-                "annotations": {"readOnlyHint": true}
+                "annotations": {"readOnlyHint": read_only}
             })
         })
         .collect();
@@ -142,9 +154,8 @@ pub(super) fn call(eds: &Eds, params: &Value) -> Result<Value, (i64, String)> {
     let name = params["name"]
         .as_str()
         .ok_or_else(|| (-32602, "Missing tool name".into()))?;
-    let tool = TOOLS
-        .iter()
-        .find(|t| t.name == name)
+    let (tool, _) = available(eds)
+        .find(|(t, _)| t.name == name)
         .ok_or_else(|| (-32602, "Unknown tool".into()))?;
     let args = params
         .get("arguments")
