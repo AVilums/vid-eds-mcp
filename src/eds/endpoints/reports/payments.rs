@@ -1,12 +1,7 @@
-mod employment;
-mod taxi;
-
-pub use employment::TaxBookQuery;
-pub use taxi::TaxiQuery;
-
 use crate::eds::{
     Eds, Error,
     client::{DEFAULT_JSON_LIMIT, Get, fetch_json},
+    endpoints::{validate_date, validate_page, validate_period},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -63,7 +58,7 @@ struct Obligation {
 
 impl Eds {
     fn budget_payment_request(&self, date: &str) -> Result<Get<'_>, Error> {
-        super::validate_date(date)?;
+        validate_date(date)?;
         self.authenticated("reports/budgetpaymentstatus")?
             .query(&[("datums", date)])
     }
@@ -91,8 +86,8 @@ pub struct TransactionQuery {
 
 impl TransactionQuery {
     fn validate(&self) -> Result<(), Error> {
-        super::validate_period(&self.period_from, Some(&self.period_until))?;
-        super::validate_page(self.offset, self.limit)?;
+        validate_period(&self.period_from, Some(&self.period_until))?;
+        validate_page(self.offset, self.limit)?;
         for number in [&self.obligation_document_number, &self.payment_order_number]
             .into_iter()
             .flatten()
@@ -165,40 +160,6 @@ impl Eds {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-pub struct ResidencyCertificates {
-    #[serde(alias = "RezidentaApliecibas")]
-    certificates: Vec<ResidencyCertificate>,
-}
-
-#[derive(Deserialize, Serialize)]
-struct ResidencyCertificate {
-    #[serde(alias = "Nosaukums")]
-    name: Option<String>,
-    #[serde(alias = "IenakumuVeids")]
-    income_type: Option<String>,
-    #[serde(alias = "RezidencesValsts")]
-    country: Option<String>,
-    #[serde(alias = "DatumsNo")]
-    valid_from: Option<String>,
-    #[serde(alias = "DatumsLidz")]
-    valid_until: Option<String>,
-}
-
-impl Eds {
-    pub fn list_residency_certificates(
-        &self,
-        from: &str,
-        until: &str,
-    ) -> Result<ResidencyCertificates, Error> {
-        super::validate_period(from, Some(until))?;
-        let request = self
-            .authenticated("reports/certificatesofresidency")?
-            .query(&[("periodsNo", from), ("periodsLidz", until)])?;
-        fetch_json(request, DEFAULT_JSON_LIMIT)
-    }
-}
-
 #[cfg(test)]
-#[path = "../../../tests/unit/reports.rs"]
+#[path = "../../../../tests/unit/reports/payments.rs"]
 mod tests;

@@ -6,6 +6,8 @@ mod documents;
 mod organization;
 mod reports;
 
+use reports::{employment, payments, residency, taxi};
+
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct Empty {}
@@ -71,13 +73,13 @@ const TOOLS: &[Tool] = &[
         "List EDS officials (amatpersonas), their positions and appointment dates. Excludes personal identity codes. Requires permission to view officials."
     ),
     tool!(
-        reports::get_budget_payment_status,
+        payments::get_budget_payment_status,
         reports::ReportDate,
         "Get VID budget payment status on a given date, including tax totals, obligations, future and unallocated payments. Negative balances mean debt, positive balances mean overpayment. Negative assessed amounts are charges, positive amounts are reductions."
     ),
     tool!(
-        reports::list_payment_transactions,
-        reports::ListPaymentTransactions,
+        payments::list_payment_transactions,
+        payments::ListPaymentTransactions,
         "List VID assessments and payment transactions by transaction date. Optionally filter by obligation document or payment order number. Pass next_offset as offset with the same filters to continue. A full page may be followed by an empty page."
     ),
     tool!(
@@ -86,33 +88,33 @@ const TOOLS: &[Tool] = &[
         "Search the Latvian official position dictionary (amatu klasifikators) by code or title. Use the title as the position filter in list_officials."
     ),
     tool!(
-        reports::list_dependents,
+        employment::list_dependents,
         Empty,
         "List registered dependents (apgādājamie) and their effective dates."
     ),
     tool!(
-        reports::list_employee_work_periods,
+        employment::list_employee_work_periods,
         reports::ReportDate,
         "List employee work periods for the configured employer as of a given date."
     ),
     tool!(
-        reports::list_residency_certificates,
-        reports::Period,
+        residency::list_residency_certificates,
+        residency::Period,
         "List approved tax residency certificates for the selected period, including country, income type and validity dates."
     ),
     tool!(
-        reports::list_tax_books,
-        reports::ListTaxBooks,
+        employment::list_tax_books,
+        employment::ListTaxBooks,
         "List payroll tax books (algas nodokļa grāmatiņas) submitted to the taxpayer. Includes dependents, pension, relief, income tax rate and projected minimum records."
     ),
     tool!(
-        reports::list_taxi_carriages,
-        reports::ListTaxiCarriages,
+        taxi::list_taxi_carriages,
+        taxi::ListTaxiCarriages,
         "List reported taxi trips for a period with fares, commissions and meter readings. Use next_offset with the same filters to continue."
     ),
 ];
 
-pub fn list() -> Value {
+pub(super) fn list() -> Value {
     let tools: Vec<_> = TOOLS
         .iter()
         .map(|tool| {
@@ -127,7 +129,7 @@ pub fn list() -> Value {
     json!({"tools":tools})
 }
 
-pub fn call(eds: &Eds, params: &Value) -> Result<Value, (i64, String)> {
+pub(super) fn call(eds: &Eds, params: &Value) -> Result<Value, (i64, String)> {
     let name = params["name"]
         .as_str()
         .ok_or_else(|| (-32602, "Missing tool name".into()))?;

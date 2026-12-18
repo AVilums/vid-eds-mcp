@@ -5,7 +5,7 @@ use std::{
 };
 
 #[test]
-fn stdio_catalogue() {
+fn stdio_tools() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_vid-eds-mcp"))
         .current_dir("tests/fixtures")
         .env_remove("VID_EDS_KEY")

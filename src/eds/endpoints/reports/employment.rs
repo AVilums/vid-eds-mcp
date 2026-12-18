@@ -146,3 +146,7 @@ impl Eds {
         fetch_json(request, DEFAULT_JSON_LIMIT)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/reports/employment.rs"]
+mod tests;

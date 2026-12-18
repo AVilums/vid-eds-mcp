@@ -1,14 +1,12 @@
 //! MCP over JSON-RPC: the handshake, the tool list and tool calls.
 
-mod http;
-use crate::{eds::Eds, tools};
-pub use http::serve_http;
+use super::tools;
+use crate::eds::Eds;
 use serde_json::{Value, json};
-use std::io::{self, BufRead, Read, Write};
 
 /// Protocol revisions this server answers, oldest first. From 2026-07-28 on,
 /// clients send their version with each request instead of `initialize`.
-pub const VERSIONS: [&str; 4] = ["2024-11-05", "2025-06-18", "2025-11-25", "2026-07-28"];
+pub(super) const VERSIONS: [&str; 4] = ["2024-11-05", "2025-06-18", "2025-11-25", "2026-07-28"];
 const LAST_WITH_INITIALIZE: &str = "2025-11-25";
 
 const INVALID_REQUEST: i64 = -32600;
@@ -105,56 +103,10 @@ fn error(id: &Value, code: i64, message: &str) -> Value {
 }
 
 /// One MCP request per message. A batch could trigger unbounded upstream calls.
-fn respond(eds: &Eds, bytes: &[u8]) -> Option<String> {
+pub(super) fn respond(eds: &Eds, bytes: &[u8]) -> Option<String> {
     let reply = match serde_json::from_slice::<Value>(bytes) {
         Ok(message) => handle(eds, &message)?,
         Err(_) => error(&Value::Null, -32700, "Parse error"),
     };
     Some(reply.to_string())
-}
-
-/// Bound concurrent work and apply backpressure when every worker is busy.
-pub fn serve_stdio(eds: &Eds) -> io::Result<()> {
-    use std::sync::{Mutex, mpsc};
-    const WORKERS: usize = 8;
-    let (send, rx) = mpsc::sync_channel::<Vec<u8>>(WORKERS);
-    let receive = Mutex::new(rx);
-    std::thread::scope(|scope| {
-        for _ in 0..WORKERS {
-            scope.spawn(|| {
-                loop {
-                    let next = receive.lock().unwrap().recv();
-                    let Ok(line) = next else { break };
-                    if let Some(reply) = respond(eds, &line) {
-                        let mut out = io::stdout().lock();
-                        let _ = writeln!(out, "{reply}").and_then(|()| out.flush());
-                    }
-                }
-            });
-        }
-        // Drop the sender before the scope joins the workers, including on read errors.
-        let sender = send;
-        let mut input = io::stdin().lock();
-        const MAX_LINE: u64 = 1024 * 1024;
-        loop {
-            let mut line = Vec::new();
-            let size = input
-                .by_ref()
-                .take(MAX_LINE + 1)
-                .read_until(b'\n', &mut line)?;
-            if size == 0 {
-                break;
-            }
-            if size as u64 > MAX_LINE {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "MCP message exceeds 1 MiB",
-                ));
-            }
-            if !line.trim_ascii().is_empty() {
-                sender.send(line).map_err(|_| io::ErrorKind::BrokenPipe)?;
-            }
-        }
-        Ok(())
-    })
 }

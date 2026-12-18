@@ -101,3 +101,7 @@ impl Eds {
         Ok(page)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/unit/reports/taxi.rs"]
+mod tests;

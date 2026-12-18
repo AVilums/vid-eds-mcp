@@ -3,8 +3,7 @@
 mod config;
 mod eds;
 mod http;
-mod server;
-mod tools;
+mod mcp;
 
 use crate::{
     config::{HttpConfig, Settings},
@@ -57,7 +56,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let settings = Settings::load();
             if command.as_deref() == Some("serve") {
                 let config = HttpConfig::load(&settings)?;
-                server::serve_http(&Eds::new(settings), &config)?;
+                mcp::serve_http(&Eds::new(settings), &config)?;
             } else {
                 let eds = Eds::new(settings);
                 if command.is_some() {
@@ -66,7 +65,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                         eds.list_document_states()?.len()
                     );
                 } else {
-                    server::serve_stdio(&eds)?;
+                    mcp::serve_stdio(&eds)?;
                 }
             }
         }

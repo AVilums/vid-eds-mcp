@@ -3,6 +3,7 @@ use crate::{
     config::{HttpConfig, valid_authority},
     eds::Eds,
     http::{self, Request, Response},
+    mcp::protocol,
 };
 use std::{io, net::TcpListener};
 use subtle::ConstantTimeEq;
@@ -59,11 +60,11 @@ fn endpoint(eds: &Eds, config: &HttpConfig, request: &Request) -> Response {
         return Response::empty(415);
     }
     if let Some(version) = request.header("mcp-protocol-version")
-        && !super::VERSIONS.contains(&version)
+        && !protocol::VERSIONS.contains(&version)
     {
         return Response::empty(400);
     }
-    match super::respond(eds, &request.body) {
+    match protocol::respond(eds, &request.body) {
         Some(reply) => Response::json(200, reply),
         None => Response::empty(202),
     }
