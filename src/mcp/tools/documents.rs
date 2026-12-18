@@ -4,6 +4,9 @@ use serde::Serialize;
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ListDocuments {
+    /// Match a single EDS document by ID.
+    #[schemars(range(min = 1))]
+    id: Option<i32>,
     /// Resolve Latvian status labels using list_document_states.
     status_id: Option<i32>,
     /// VID document type code.
@@ -12,6 +15,14 @@ pub(super) struct ListDocuments {
     created_from: Option<String>,
     /// Creation date upper bound, YYYY-MM-DD.
     created_until: Option<String>,
+    /// Submission date lower bound, YYYY-MM-DD.
+    submitted_from: Option<String>,
+    /// Submission date upper bound, YYYY-MM-DD.
+    submitted_until: Option<String>,
+    /// Start of the tax period covered by the document, YYYY-MM-DD.
+    period_from: Option<String>,
+    /// End of the tax period covered by the document, YYYY-MM-DD.
+    period_until: Option<String>,
     /// Page size, defaults to 10.
     #[schemars(range(min = 1, max = 100))]
     limit: Option<i32>,
@@ -30,10 +41,15 @@ pub(super) struct GetDocument {
 
 pub(super) fn list_documents(eds: &Eds, input: ListDocuments) -> Result<impl Serialize, Error> {
     eds.list_documents(DocumentQuery {
+        id: input.id,
         status_id: input.status_id,
         document_type: input.document_type,
         created_from: input.created_from,
         created_until: input.created_until,
+        submitted_from: input.submitted_from,
+        submitted_until: input.submitted_until,
+        period_from: input.period_from,
+        period_until: input.period_until,
         limit: input.limit.unwrap_or(10),
         offset: input.offset.unwrap_or(0),
     })

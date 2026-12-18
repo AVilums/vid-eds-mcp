@@ -18,14 +18,25 @@ fn validate_date(date: &str) -> Result<(), Error> {
 }
 
 fn validate_period(from: &str, until: Option<&str>) -> Result<(), Error> {
-    validate_date(from)?;
-    if let Some(until) = until {
-        validate_date(until)?;
-        if from > until {
-            return Err(Error::InvalidInput(
-                "period_from must be on or before period_until",
-            ));
-        }
+    validate_date_range(
+        Some(from),
+        until,
+        "period_from must be on or before period_until",
+    )
+}
+
+fn validate_date_range(
+    from: Option<&str>,
+    until: Option<&str>,
+    order_error: &'static str,
+) -> Result<(), Error> {
+    for date in [from, until].into_iter().flatten() {
+        validate_date(date)?;
+    }
+    if let (Some(from), Some(until)) = (from, until)
+        && from > until
+    {
+        return Err(Error::InvalidInput(order_error));
     }
     Ok(())
 }

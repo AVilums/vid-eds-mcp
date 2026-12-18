@@ -45,7 +45,7 @@ const TOOLS: &[Tool] = &[
     tool!(
         documents::list_documents,
         documents::ListDocuments,
-        "List EDS document metadata for the configured taxpayer. Use next_offset with the same filters to request another page. A full final page may be followed by an empty page."
+        "List EDS document metadata by ID, type, status, creation date, submission date or tax period. Filters can be combined. Use next_offset with the same filters to request another page. A full final page may be followed by an empty page."
     ),
     tool!(
         documents::get_document,

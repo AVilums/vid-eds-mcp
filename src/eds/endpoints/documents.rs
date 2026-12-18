@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 pub struct DocumentQuery {
+    pub id: Option<i32>,
     #[serde(rename = "statussId")]
     pub status_id: Option<i32>,
     #[serde(rename = "dokumentaVeidsKods")]
@@ -14,15 +15,33 @@ pub struct DocumentQuery {
     pub created_from: Option<String>,
     #[serde(rename = "izveidotsLidz")]
     pub created_until: Option<String>,
+    #[serde(rename = "iesniegtsNo")]
+    pub submitted_from: Option<String>,
+    #[serde(rename = "iesniegtsLidz")]
+    pub submitted_until: Option<String>,
+    #[serde(rename = "periodsNo")]
+    pub period_from: Option<String>,
+    #[serde(rename = "periodsLidz")]
+    pub period_until: Option<String>,
     #[serde(rename = "atgrieztIerakstus")]
     pub limit: i32,
     #[serde(rename = "izlaistIerakstus")]
     pub offset: i32,
 }
 
+fn validate_document_id(id: i32) -> Result<(), Error> {
+    if id <= 0 {
+        return Err(Error::InvalidInput("Document ID must be positive"));
+    }
+    Ok(())
+}
+
 impl DocumentQuery {
     fn validate(&self) -> Result<(), Error> {
         super::validate_page(self.offset, self.limit)?;
+        if let Some(id) = self.id {
+            validate_document_id(id)?;
+        }
         if self
             .document_type
             .as_ref()
@@ -32,20 +51,21 @@ impl DocumentQuery {
                 "Provide a document type code or omit document_type",
             ));
         }
-        for date in [&self.created_from, &self.created_until]
-            .into_iter()
-            .flatten()
-        {
-            super::validate_date(date)?;
-        }
-        if let (Some(from), Some(until)) = (&self.created_from, &self.created_until)
-            && from > until
-        {
-            return Err(Error::InvalidInput(
-                "created_from must be on or before created_until",
-            ));
-        }
-        Ok(())
+        super::validate_date_range(
+            self.created_from.as_deref(),
+            self.created_until.as_deref(),
+            "created_from must be on or before created_until",
+        )?;
+        super::validate_date_range(
+            self.submitted_from.as_deref(),
+            self.submitted_until.as_deref(),
+            "submitted_from must be on or before submitted_until",
+        )?;
+        super::validate_date_range(
+            self.period_from.as_deref(),
+            self.period_until.as_deref(),
+            "period_from must be on or before period_until",
+        )
     }
 }
 
@@ -115,9 +135,7 @@ pub struct DocumentPage {
 
 impl Eds {
     fn document_request(&self, id: i32) -> Result<Get<'_>, Error> {
-        if id <= 0 {
-            return Err(Error::InvalidInput("Document ID must be positive"));
-        }
+        validate_document_id(id)?;
         self.authenticated(&format!("doc/{id}"))
     }
 
@@ -165,90 +183,27 @@ impl Eds {
     }
 }
 
-// Only version-specific content GETs from docs/swagger.json. EDS also uses GET for submission.
-const CONTENT_ROUTES: &[&str] = &[
-    "aamv1",
-    "anav6",
-    "andv3",
-    "andv5",
-    "anecv3",
-    "anecv4",
-    "aniav3",
-    "ankbv2",
-    "ankbv3",
-    "ankbv4",
-    "annv3",
-    "annv4",
-    "annv5",
-    "annv6",
-    "antv2",
-    "antv3",
-    "antv4",
-    "apdrgpv3",
-    "apdrgpv4",
-    "apdrkgpv3",
-    "apdrkgpv4",
-    "asprv1",
-    "bgpv4",
-    "bkgpv4",
-    "bnagpv3",
-    "bnagpv4",
-    "dac7v1",
-    "ddzv3",
-    "ddzv4",
-    "ddzv5",
-    "dk1v3",
-    "dkv4",
-    "dkv5",
-    "dkv6",
-    "drnv4",
-    "dzav2",
-    "fsndv1",
-    "gdv3",
-    "gdv4",
-    "hksv1",
-    "idijv2",
-    "iikv1",
-    "ikgpv2",
-    "inrv2",
-    "inrv3",
-    "kvkiv1",
-    "mmkv1",
-    "mnv4",
-    "mnv5",
-    "mnv6",
-    "ninav2",
-    "ninav3",
-    "nltivndv4",
-    "pfpiskv3",
-    "pfpiskv4",
-    "ppinv1",
-    "pvn3v3",
-    "pvnav2",
-    "pvngv2",
-    "pvnsv3",
-    "pvnv6",
-    "pvnv7",
-    "rogpv3",
-    "smecpv1",
-    "tnav2",
-    "tnav3",
-    "tsrnv1",
-    "uienv5",
-    "uinniv2",
-    "vasv2",
-    "zdnv3",
-    "zpsv1",
-    "zslv1",
-];
+// Allow only GET /api/doc/{version}/{id}. EDS also uses GET for submission.
+const CONTENT_ROUTES: &str = "
+    aamv1 anav6 andv3 andv5 anecv3 anecv4 aniav3 ankbv2 ankbv3 ankbv4 annv3 annv4 annv5 annv6
+    antv2 antv3 antv4 apdrgpv3 apdrgpv4 apdrkgpv3 apdrkgpv4 asprv1 bgpv4 bkgpv4 bnagpv3
+    bnagpv4 dac7v1 ddzv3 ddzv4 ddzv5 dk1v3 dkv4 dkv5 dkv6 drnv4 dzav2 fsndv1 gdv3 gdv4 hksv1
+    idijv2 iikv1 ikgpv2 inrv2 inrv3 kvkiv1 mmkv1 mnv4 mnv5 mnv6 ninav2 ninav3 nltivndv4
+    pfpiskv3 pfpiskv4 ppinv1 pvn3v3 pvnav2 pvngv2 pvnsv3 pvnv6 pvnv7 rogpv3 smecpv1 tnav2
+    tnav3 tsrnv1 uienv5 uinniv2 vasv2 zdnv3 zpsv1 zslv1
+";
 
 fn content_route(version: &str) -> Option<&'static str> {
     let code = version.to_ascii_lowercase();
     let code = code.strip_prefix("dok").unwrap_or(&code);
-    if code == "vatrefundapplication" {
-        return Some("pvnav2");
-    }
-    CONTENT_ROUTES.iter().copied().find(|route| *route == code)
+    let code = if code == "vatrefundapplication" {
+        "pvnav2"
+    } else {
+        code
+    };
+    CONTENT_ROUTES
+        .split_ascii_whitespace()
+        .find(|route| *route == code)
 }
 
 #[derive(Serialize)]
@@ -272,9 +227,7 @@ fn omit_file_data(value: &mut serde_json::Value) {
 
 impl Eds {
     pub fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
-        if id <= 0 {
-            return Err(Error::InvalidInput("Document ID must be positive"));
-        }
+        validate_document_id(id)?;
         // VID may omit the version on /doc/{id} even when the list includes it.
         let lookup = self
             .authenticated("doc")?

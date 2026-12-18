@@ -23,6 +23,11 @@ fn query() -> DocumentQuery {
     DocumentQuery {
         limit: 1,
         offset: 0,
+        id: None,
+        submitted_from: None,
+        submitted_until: None,
+        period_from: None,
+        period_until: None,
         created_from: None,
         created_until: None,
         document_type: None,
@@ -43,7 +48,7 @@ fn documents_request_encodes_filters() {
             status_id: Some(0),
             document_type: Some("A&B".into()),
             created_from: Some("2024-02-29".into()),
-            created_until: None,
+            ..query()
         })
         .unwrap();
     assert_eq!(
@@ -53,8 +58,58 @@ fn documents_request_encodes_filters() {
 }
 
 #[test]
+fn documents_request_separates_submission_dates_from_tax_period() {
+    let eds = Eds::new(Settings {
+        key: Some("dummy".into()),
+        spec_file: None,
+    });
+    let request = eds
+        .documents_request(&DocumentQuery {
+            id: Some(42),
+            created_until: Some("2025-04-03".into()),
+            submitted_from: Some("2025-04-04".into()),
+            submitted_until: Some("2025-04-15".into()),
+            period_from: Some("2025-01-01".into()),
+            period_until: Some("2025-03-31".into()),
+            ..query()
+        })
+        .unwrap();
+    assert_eq!(
+        request.path,
+        concat!(
+            "/api/doc?id=42&izveidotsLidz=2025-04-03",
+            "&iesniegtsNo=2025-04-04&iesniegtsLidz=2025-04-15",
+            "&periodsNo=2025-01-01&periodsLidz=2025-03-31",
+            "&atgrieztIerakstus=1&izlaistIerakstus=0"
+        )
+    );
+}
+
+#[test]
 fn rejects_invalid_filters() {
     for input in [
+        DocumentQuery {
+            id: Some(0),
+            ..query()
+        },
+        DocumentQuery {
+            submitted_until: Some("2025-02-29".into()),
+            ..query()
+        },
+        DocumentQuery {
+            period_from: Some("2025-13-01".into()),
+            ..query()
+        },
+        DocumentQuery {
+            submitted_from: Some("2025-04-01".into()),
+            submitted_until: Some("2025-03-31".into()),
+            ..query()
+        },
+        DocumentQuery {
+            period_from: Some("2025-04-01".into()),
+            period_until: Some("2025-03-31".into()),
+            ..query()
+        },
         DocumentQuery {
             limit: 0,
             ..query()
@@ -156,6 +211,9 @@ fn document_details_include_optional_feedback() {
 #[test]
 fn content_uses_supported_routes_and_omits_file_bytes() {
     assert_eq!(content_route("DokPVNv7"), Some("pvnv7"));
+    assert_eq!(content_route("VATRefundApplication"), Some("pvnav2"));
+    assert_eq!(content_route("DokPVNv999"), None);
+    assert_eq!(content_route("validate"), None);
     assert_eq!(content_route("submit"), None);
     assert_eq!(content_route("../doc/42/submit"), None);
     let mut content =
