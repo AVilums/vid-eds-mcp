@@ -1,6 +1,5 @@
 use super::Error;
 
-mod catalogue;
 pub mod documents;
 pub mod organization;
 pub mod reports;

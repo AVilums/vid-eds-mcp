@@ -4,11 +4,10 @@ use crate::{
     http::{Client, Reply},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::io::{self, Read};
+use std::io;
 
 pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
 pub(super) const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
-const SPEC_LIMIT: usize = 16 * 1024 * 1024;
 
 pub struct Eds {
     http: Client,
@@ -21,20 +20,6 @@ impl Eds {
             http: Client::new("eds.vid.gov.lv"),
             settings,
         }
-    }
-
-    pub(super) fn specification(&self) -> Result<Vec<u8>, Error> {
-        if let Some(path) = &self.settings.spec_file {
-            let mut bytes = Vec::new();
-            std::fs::File::open(path)
-                .and_then(|file| file.take(SPEC_LIMIT as u64 + 1).read_to_end(&mut bytes))
-                .map_err(|_| Error::Request)?;
-            if bytes.len() > SPEC_LIMIT {
-                return Err(Error::TooLarge);
-            }
-            return Ok(bytes);
-        }
-        body(self.http.get("/api/help/docs/default", None, SPEC_LIMIT))
     }
 
     pub(super) fn authenticated(&self, path: &str) -> Result<Get<'_>, Error> {

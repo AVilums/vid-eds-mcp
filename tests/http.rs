@@ -9,10 +9,9 @@ const ACCESS: &str = "local-test-only-0123456789abcdef01234567";
 
 fn command() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_vid-eds-mcp"));
-    cmd.current_dir("tests/fixtures")
+    cmd.current_dir("tests")
         .arg("serve")
         .env("VID_EDS_KEY", "dummy")
-        .env("VID_EDS_SPEC_FILE", "spec.json")
         .env("VID_EDS_BIND", "127.0.0.1:0")
         .env_remove("VID_EDS_ACCESS_KEY")
         .env_remove("VID_EDS_PUBLIC_HOST");
@@ -91,9 +90,13 @@ fn authenticated_mcp_over_http() {
         )
         .starts_with("HTTP/1.1 202")
     );
-    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_get_operations","arguments":{}}}"#;
+    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_document_content","arguments":{"id":0}}}"#;
     let reply = send(addr, ACCESS, "", call);
     let response: serde_json::Value =
         serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
-    assert_eq!(response["result"]["structuredContent"]["total"], 2);
+    assert_eq!(response["result"]["isError"], true);
+    assert_eq!(
+        response["result"]["content"][0]["text"],
+        "Document ID must be positive"
+    );
 }

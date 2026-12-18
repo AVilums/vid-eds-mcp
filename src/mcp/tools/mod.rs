@@ -1,7 +1,6 @@
 use crate::eds::{Eds, Error};
 use serde_json::{Value, json};
 
-mod catalogue;
 mod documents;
 mod organization;
 mod reports;
@@ -37,11 +36,6 @@ macro_rules! tool {
 }
 
 const TOOLS: &[Tool] = &[
-    tool!(
-        catalogue::list_get_operations,
-        catalogue::Search,
-        "Search VID EDS Swagger GET paths and summaries. Returns up to 25 matches from a zero-based offset. Does not execute the listed operations or access taxpayer records."
-    ),
     tool!(
         documents::list_documents,
         documents::ListDocuments,

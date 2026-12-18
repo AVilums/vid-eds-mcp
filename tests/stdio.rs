@@ -7,9 +7,8 @@ use std::{
 #[test]
 fn stdio_tools() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_vid-eds-mcp"))
-        .current_dir("tests/fixtures")
+        .current_dir("tests")
         .env_remove("VID_EDS_KEY")
-        .env("VID_EDS_SPEC_FILE", "spec.json")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -33,7 +32,6 @@ fn stdio_tools() {
     let tools = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let tools = tools["tools"].as_array().unwrap();
     for name in [
-        "list_get_operations",
         "list_document_states",
         "list_documents",
         "get_document",
@@ -55,20 +53,8 @@ fn stdio_tools() {
             .unwrap_or_else(|| panic!("Missing MCP tool {name}"));
         assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
     }
-    for (id, args, total, path) in [
-        (3, json!({}), 2, "/b"),
-        (4, json!({"query":"PĀR"}), 1, "/b"),
-        (5, json!({"offset":1}), 2, "/c"),
-    ] {
-        let result = send(
-            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"list_get_operations","arguments":args}}),
-        );
-        let data = &result["structuredContent"];
-        assert_eq!(data["total"], total);
-        assert_eq!(data["entries"][0]["path"], path);
-    }
     let missing = send(
-        json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"list_document_states","arguments":{}}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_document_states","arguments":{}}}),
     );
     assert_eq!(missing["isError"], true);
     assert!(
@@ -78,7 +64,7 @@ fn stdio_tools() {
             .contains("VID_EDS_KEY")
     );
     let invalid = send(
-        json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_documents","arguments":{"limit":101}}}),
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_documents","arguments":{"limit":101}}}),
     );
     assert_eq!(invalid["isError"], true);
     assert!(

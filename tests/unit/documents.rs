@@ -5,7 +5,6 @@ use crate::config::Settings;
 fn states_contract() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
-        spec_file: None,
     });
     let request = eds.states_request().unwrap();
     assert_eq!(request.path, "/api/doc/states");
@@ -39,7 +38,6 @@ fn query() -> DocumentQuery {
 fn documents_request_encodes_filters() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
-        spec_file: None,
     });
     let request = eds
         .documents_request(&DocumentQuery {
@@ -61,7 +59,6 @@ fn documents_request_encodes_filters() {
 fn documents_request_separates_submission_dates_from_tax_period() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
-        spec_file: None,
     });
     let request = eds
         .documents_request(&DocumentQuery {
@@ -174,7 +171,6 @@ fn page_exposes_only_metadata() {
 fn document_request_uses_only_the_numeric_id() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
-        spec_file: None,
     });
     for id in [-1, 0] {
         assert!(matches!(
@@ -209,13 +205,39 @@ fn document_details_include_optional_feedback() {
 }
 
 #[test]
-fn content_uses_supported_routes_and_omits_file_bytes() {
-    assert_eq!(content_route("DokPVNv7"), Some("pvnv7"));
-    assert_eq!(content_route("VATRefundApplication"), Some("pvnav2"));
-    assert_eq!(content_route("DokPVNv999"), None);
-    assert_eq!(content_route("validate"), None);
-    assert_eq!(content_route("submit"), None);
-    assert_eq!(content_route("../doc/42/submit"), None);
+fn content_routes_accept_versioned_forms_and_the_vat_refund_alias() {
+    for (version, route) in [
+        ("DokPVNv7", "pvnv7"),
+        ("DK1v3", "dk1v3"),
+        ("VATRefundApplication", "pvnav2"),
+        ("DokPVNv10", "pvnv10"),
+    ] {
+        assert_eq!(content_route(version).as_deref(), Some(route));
+    }
+}
+
+#[test]
+fn content_routes_reject_actions_and_malformed_versions() {
+    for version in [
+        "submit",
+        "validate",
+        "../doc/42/submit",
+        "doc/pvnv7",
+        "pvnv7?x=1",
+        "pvn%2fv7",
+        "Dokv1",
+        "42v1",
+        "DokPVNv",
+        "pvnv0",
+        "pvnv-1",
+        "pvnv7x",
+    ] {
+        assert_eq!(content_route(version), None, "{version}");
+    }
+}
+
+#[test]
+fn content_omits_file_bytes() {
     let mut content =
         serde_json::json!({"rows":[{"Saturs":"encoded","FileContent":"encoded","amount":42}]});
     omit_file_data(&mut content);

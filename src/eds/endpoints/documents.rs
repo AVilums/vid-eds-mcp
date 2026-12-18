@@ -183,27 +183,24 @@ impl Eds {
     }
 }
 
-// Allow only GET /api/doc/{version}/{id}. EDS also uses GET for submission.
-const CONTENT_ROUTES: &str = "
-    aamv1 anav6 andv3 andv5 anecv3 anecv4 aniav3 ankbv2 ankbv3 ankbv4 annv3 annv4 annv5 annv6
-    antv2 antv3 antv4 apdrgpv3 apdrgpv4 apdrkgpv3 apdrkgpv4 asprv1 bgpv4 bkgpv4 bnagpv3
-    bnagpv4 dac7v1 ddzv3 ddzv4 ddzv5 dk1v3 dkv4 dkv5 dkv6 drnv4 dzav2 fsndv1 gdv3 gdv4 hksv1
-    idijv2 iikv1 ikgpv2 inrv2 inrv3 kvkiv1 mmkv1 mnv4 mnv5 mnv6 ninav2 ninav3 nltivndv4
-    pfpiskv3 pfpiskv4 ppinv1 pvn3v3 pvnav2 pvngv2 pvnsv3 pvnv6 pvnv7 rogpv3 smecpv1 tnav2
-    tnav3 tsrnv1 uienv5 uinniv2 vasv2 zdnv3 zpsv1 zslv1
-";
+// Only derive a single versioned form segment. EDS also uses GET for actions.
+fn content_route(version: &str) -> Option<String> {
+    let version = version.to_ascii_lowercase();
+    let code = version.strip_prefix("dok").unwrap_or(&version);
+    if code == "vatrefundapplication" {
+        return Some("pvnav2".into());
+    }
 
-fn content_route(version: &str) -> Option<&'static str> {
-    let code = version.to_ascii_lowercase();
-    let code = code.strip_prefix("dok").unwrap_or(&code);
-    let code = if code == "vatrefundapplication" {
-        "pvnav2"
-    } else {
-        code
-    };
-    CONTENT_ROUTES
-        .split_ascii_whitespace()
-        .find(|route| *route == code)
+    let (form, revision) = code.rsplit_once('v')?;
+    if !form.starts_with(|c: char| c.is_ascii_lowercase())
+        || !form.bytes().all(|b| b.is_ascii_alphanumeric())
+        || revision.is_empty()
+        || revision.starts_with('0')
+        || !revision.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(code.to_owned())
 }
 
 #[derive(Serialize)]

@@ -5,7 +5,6 @@ use crate::config::Settings;
 fn report_requires_a_calendar_date() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),
-        spec_file: None,
     });
     for date in ["2025-02-29", "2026-1-01", ""] {
         assert!(matches!(
