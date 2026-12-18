@@ -22,14 +22,7 @@ pub struct DocumentQuery {
 
 impl DocumentQuery {
     fn validate(&self) -> Result<(), Error> {
-        if !(1..=100).contains(&self.limit)
-            || self.offset < 0
-            || self.offset.checked_add(self.limit).is_none()
-        {
-            return Err(Error::InvalidInput(
-                "Use limit 1–100 and a nonnegative offset within the EDS page range",
-            ));
-        }
+        super::validate_page(self.offset, self.limit)?;
         if self
             .document_type
             .as_ref()

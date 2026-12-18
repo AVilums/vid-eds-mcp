@@ -1,3 +1,9 @@
+mod employment;
+mod taxi;
+
+pub use employment::TaxBookQuery;
+pub use taxi::TaxiQuery;
+
 use crate::eds::{
     Eds, Error,
     client::{DEFAULT_JSON_LIMIT, Get, fetch_json},
@@ -85,21 +91,8 @@ pub struct TransactionQuery {
 
 impl TransactionQuery {
     fn validate(&self) -> Result<(), Error> {
-        super::validate_date(&self.period_from)?;
-        super::validate_date(&self.period_until)?;
-        if self.period_from > self.period_until {
-            return Err(Error::InvalidInput(
-                "period_from must be on or before period_until",
-            ));
-        }
-        if !(1..=100).contains(&self.limit)
-            || self.offset < 0
-            || self.offset.checked_add(self.limit).is_none()
-        {
-            return Err(Error::InvalidInput(
-                "Use limit 1–100 and a nonnegative offset within the EDS page range",
-            ));
-        }
+        super::validate_period(&self.period_from, Some(&self.period_until))?;
+        super::validate_page(self.offset, self.limit)?;
         for number in [&self.obligation_document_number, &self.payment_order_number]
             .into_iter()
             .flatten()
@@ -169,6 +162,40 @@ impl Eds {
             page.next_offset = Some(query.offset + query.limit);
         }
         Ok(page)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct ResidencyCertificates {
+    #[serde(alias = "RezidentaApliecibas")]
+    certificates: Vec<ResidencyCertificate>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ResidencyCertificate {
+    #[serde(alias = "Nosaukums")]
+    name: Option<String>,
+    #[serde(alias = "IenakumuVeids")]
+    income_type: Option<String>,
+    #[serde(alias = "RezidencesValsts")]
+    country: Option<String>,
+    #[serde(alias = "DatumsNo")]
+    valid_from: Option<String>,
+    #[serde(alias = "DatumsLidz")]
+    valid_until: Option<String>,
+}
+
+impl Eds {
+    pub fn list_residency_certificates(
+        &self,
+        from: &str,
+        until: &str,
+    ) -> Result<ResidencyCertificates, Error> {
+        super::validate_period(from, Some(until))?;
+        let request = self
+            .authenticated("reports/certificatesofresidency")?
+            .query(&[("periodsNo", from), ("periodsLidz", until)])?;
+        fetch_json(request, DEFAULT_JSON_LIMIT)
     }
 }
 

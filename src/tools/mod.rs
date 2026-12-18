@@ -80,6 +80,36 @@ const TOOLS: &[Tool] = &[
         reports::ListPaymentTransactions,
         "List VID assessments and payment transactions by transaction date. Optionally filter by obligation document or payment order number. Pass next_offset as offset with the same filters to continue. A full page may be followed by an empty page."
     ),
+    tool!(
+        organization::list_official_positions,
+        organization::ListPositions,
+        "Search the Latvian official position dictionary (amatu klasifikators) by code or title. Use the title as the position filter in list_officials."
+    ),
+    tool!(
+        reports::list_dependents,
+        Empty,
+        "List registered dependents (apgādājamie) and their effective dates."
+    ),
+    tool!(
+        reports::list_employee_work_periods,
+        reports::ReportDate,
+        "List employee work periods for the configured employer as of a given date."
+    ),
+    tool!(
+        reports::list_residency_certificates,
+        reports::Period,
+        "List approved tax residency certificates for the selected period, including country, income type and validity dates."
+    ),
+    tool!(
+        reports::list_tax_books,
+        reports::ListTaxBooks,
+        "List payroll tax books (algas nodokļa grāmatiņas) submitted to the taxpayer. Includes dependents, pension, relief, income tax rate and projected minimum records."
+    ),
+    tool!(
+        reports::list_taxi_carriages,
+        reports::ListTaxiCarriages,
+        "List reported taxi trips for a period with fares, commissions and meter readings. Use next_offset with the same filters to continue."
+    ),
 ];
 
 pub fn list() -> Value {

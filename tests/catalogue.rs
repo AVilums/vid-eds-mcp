@@ -42,6 +42,12 @@ fn stdio_catalogue() {
         "list_officials",
         "get_budget_payment_status",
         "list_payment_transactions",
+        "list_official_positions",
+        "list_dependents",
+        "list_employee_work_periods",
+        "list_residency_certificates",
+        "list_tax_books",
+        "list_taxi_carriages",
     ] {
         let tool = tools
             .iter()

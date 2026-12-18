@@ -18,6 +18,8 @@ struct Department {
     department_type: Option<String>,
     #[serde(alias = "Adrese")]
     address: Option<String>,
+    #[serde(alias = "AdresesSaistiba")]
+    address_relationship_code: Option<i32>,
     #[serde(alias = "AdresesSaistibaTeksts")]
     address_relationship: Option<String>,
 }
@@ -72,14 +74,7 @@ impl Eds {
     }
 
     pub fn list_officials(&self, query: OfficialQuery) -> Result<Officials, Error> {
-        if !(1..=100).contains(&query.limit)
-            || query.offset < 0
-            || query.offset.checked_add(query.limit).is_none()
-        {
-            return Err(Error::InvalidInput(
-                "Use limit 1–100 and a nonnegative offset within the EDS page range",
-            ));
-        }
+        super::validate_page(query.offset, query.limit)?;
         if query.name.as_ref().is_some_and(|s| s.chars().count() > 200) {
             return Err(Error::InvalidInput(
                 "Official name must be at most 200 characters",
@@ -95,6 +90,54 @@ impl Eds {
         Ok(Officials {
             officials,
             next_offset,
+        })
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Position {
+    #[serde(alias = "Key")]
+    code: String,
+    #[serde(alias = "Value")]
+    title: String,
+}
+
+#[derive(Serialize)]
+pub struct Positions {
+    positions: Vec<Position>,
+    total: usize,
+    next_offset: Option<usize>,
+}
+
+impl Eds {
+    pub fn list_official_positions(
+        &self,
+        query: &str,
+        offset: i32,
+        limit: i32,
+    ) -> Result<Positions, Error> {
+        super::validate_page(offset, limit)?;
+        let mut positions: Vec<Position> = fetch_json(
+            self.authenticated("officials/positions")?,
+            DEFAULT_JSON_LIMIT,
+        )?;
+        let query = query.trim().to_lowercase();
+        if !query.is_empty() {
+            positions.retain(|p| {
+                p.title.to_lowercase().contains(&query) || p.code.to_lowercase().contains(&query)
+            });
+        }
+        let total = positions.len();
+        let end = (offset + limit) as usize;
+        let positions = positions
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect();
+        Ok(Positions {
+            positions,
+            total,
+            next_offset: (end < total).then_some(end),
         })
     }
 }
