@@ -5,7 +5,7 @@ use serde::Serialize;
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mcp::tools) struct ListPaymentTransactions {
-    /// Start date in YYYY-MM-DD format.
+    /// Start date in YYYY-MM-DD format, earliest 2021-01-01.
     period_from: String,
     /// End date in YYYY-MM-DD format.
     period_until: String,

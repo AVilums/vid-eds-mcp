@@ -64,7 +64,7 @@ const TOOLS: &[Tool] = &[
     tool!(
         organization::list_officials,
         organization::ListOfficials,
-        "List EDS officials (amatpersonas), their positions and appointment dates. Excludes personal identity codes. Requires permission to view officials."
+        "List EDS officials (amatpersonas) by appointment dates, position, civil servant or acting status. Set current_only to false for past appointments. Results exclude personal identity codes. Requires permission to view officials."
     ),
     tool!(
         payments::get_budget_payment_status,
@@ -74,7 +74,7 @@ const TOOLS: &[Tool] = &[
     tool!(
         payments::list_payment_transactions,
         payments::ListPaymentTransactions,
-        "List VID assessments and payment transactions by transaction date. Optionally filter by obligation document or payment order number. Pass next_offset as offset with the same filters to continue. A full page may be followed by an empty page."
+        "List VID assessments and payment transactions by transaction date from 2021-01-01 onward. Optionally filter by obligation document or payment order number. Pass next_offset as offset with the same filters to continue. A full page may be followed by an empty page."
     ),
     tool!(
         organization::list_official_positions,

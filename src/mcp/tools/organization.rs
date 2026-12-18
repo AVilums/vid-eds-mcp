@@ -8,6 +8,21 @@ pub(super) struct ListOfficials {
     name: Option<String>,
     /// Latvian position title.
     position: Option<String>,
+    /// Personal identity code for filtering only. Omitted from results.
+    #[schemars(length(min = 1, max = 11))]
+    personal_code: Option<String>,
+    /// Earliest appointment start date (YYYY-MM-DD).
+    started_from: Option<String>,
+    /// Latest appointment start date (YYYY-MM-DD).
+    started_until: Option<String>,
+    /// Earliest appointment end date (YYYY-MM-DD).
+    ended_from: Option<String>,
+    /// Latest appointment end date (YYYY-MM-DD).
+    ended_until: Option<String>,
+    /// Filter by civil servant status.
+    civil_servant: Option<bool>,
+    /// Filter by temporary substitution status.
+    acting: Option<bool>,
     /// Defaults to true. Use false to include past appointments.
     current_only: Option<bool>,
     /// Zero-based offset. Use next_offset to continue.
@@ -26,6 +41,13 @@ pub(super) fn list_officials(eds: &Eds, input: ListOfficials) -> Result<impl Ser
     let query = OfficialQuery {
         name: input.name,
         position: input.position,
+        personal_code: input.personal_code,
+        started_from: input.started_from,
+        started_until: input.started_until,
+        ended_from: input.ended_from,
+        ended_until: input.ended_until,
+        civil_servant: input.civil_servant,
+        acting: input.acting,
         current_only: input.current_only.unwrap_or(true),
         offset: input.offset.unwrap_or(0),
         limit: input.limit.unwrap_or(10),

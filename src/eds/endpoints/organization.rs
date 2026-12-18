@@ -35,12 +35,56 @@ pub struct OfficialQuery {
     pub name: Option<String>,
     #[serde(rename = "amats")]
     pub position: Option<String>,
+    #[serde(rename = "personasKods")]
+    pub personal_code: Option<String>,
+    #[serde(rename = "datumsNoIntervalsNo")]
+    pub started_from: Option<String>,
+    #[serde(rename = "datumsNoIntervalsLidz")]
+    pub started_until: Option<String>,
+    #[serde(rename = "datumsLidzIntervalsNo")]
+    pub ended_from: Option<String>,
+    #[serde(rename = "datumsLidzIntervalsLidz")]
+    pub ended_until: Option<String>,
+    #[serde(rename = "ierednis")]
+    pub civil_servant: Option<bool>,
+    #[serde(rename = "aizvieto")]
+    pub acting: Option<bool>,
     #[serde(rename = "aktuals")]
     pub current_only: bool,
     #[serde(rename = "izlaistIerakstus")]
     pub offset: i32,
     #[serde(rename = "atgrieztIerakstus")]
     pub limit: i32,
+}
+
+impl OfficialQuery {
+    fn validate(&self) -> Result<(), Error> {
+        super::validate_page(self.offset, self.limit)?;
+        if self.name.as_ref().is_some_and(|s| s.chars().count() > 200) {
+            return Err(Error::InvalidInput(
+                "Official name must be at most 200 characters",
+            ));
+        }
+        if self
+            .personal_code
+            .as_deref()
+            .is_some_and(|code| code.trim().is_empty() || code.chars().count() > 11)
+        {
+            return Err(Error::InvalidInput(
+                "Provide 1–11 characters or omit personal_code",
+            ));
+        }
+        super::validate_date_range(
+            self.started_from.as_deref(),
+            self.started_until.as_deref(),
+            "started_from must be on or before started_until",
+        )?;
+        super::validate_date_range(
+            self.ended_from.as_deref(),
+            self.ended_until.as_deref(),
+            "ended_from must be on or before ended_until",
+        )
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -74,12 +118,7 @@ impl Eds {
     }
 
     pub fn list_officials(&self, query: OfficialQuery) -> Result<Officials, Error> {
-        super::validate_page(query.offset, query.limit)?;
-        if query.name.as_ref().is_some_and(|s| s.chars().count() > 200) {
-            return Err(Error::InvalidInput(
-                "Official name must be at most 200 characters",
-            ));
-        }
+        query.validate()?;
         let request = self.authenticated("officials")?.query(&query)?;
         let officials: Vec<Official> = fetch_json(request, DEFAULT_JSON_LIMIT)?;
         if officials.len() > query.limit as usize {
@@ -141,3 +180,7 @@ impl Eds {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/organization.rs"]
+mod tests;

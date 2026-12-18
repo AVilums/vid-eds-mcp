@@ -87,6 +87,11 @@ pub struct TransactionQuery {
 impl TransactionQuery {
     fn validate(&self) -> Result<(), Error> {
         validate_period(&self.period_from, Some(&self.period_until))?;
+        if self.period_from.as_str() < "2021-01-01" {
+            return Err(Error::InvalidInput(
+                "Payment transactions are available from 2021-01-01",
+            ));
+        }
         validate_page(self.offset, self.limit)?;
         for number in [&self.obligation_document_number, &self.payment_order_number]
             .into_iter()
@@ -130,6 +135,8 @@ struct Transaction {
     tax_period_from: Option<String>,
     #[serde(alias = "PeriodsLidz")]
     tax_period_until: Option<String>,
+    #[serde(alias = "Info")]
+    additional_info: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
