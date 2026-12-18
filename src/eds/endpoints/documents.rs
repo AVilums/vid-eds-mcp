@@ -91,14 +91,22 @@ struct Document {
     status: String,
     #[serde(alias = "IrBridinajumi")]
     has_warnings: bool,
+    #[serde(alias = "VarIesniegt")]
+    can_submit: Option<bool>,
+    #[serde(alias = "VarDzest")]
+    can_delete: Option<bool>,
+    #[serde(alias = "IrSanemtasAtbildes")]
+    has_responses: Option<bool>,
+    #[serde(alias = "Papildinformacija")]
+    additional_info: Option<String>,
+    #[serde(alias = "Arhivets")]
+    archived: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
 pub struct DocumentDetails {
     #[serde(flatten)]
     document: Document,
-    #[serde(alias = "Arhivets")]
-    archived: Option<bool>,
     #[serde(alias = "ParbaudesRezultats")]
     validation: Option<Validation>,
     #[serde(alias = "SanemtasAtbildes")]
@@ -140,7 +148,40 @@ impl Eds {
     }
 
     pub fn get_document(&self, id: i32) -> Result<DocumentDetails, Error> {
-        fetch_json(self.document_request(id)?, DEFAULT_JSON_LIMIT)
+        let mut details: DocumentDetails =
+            fetch_json(self.document_request(id)?, DEFAULT_JSON_LIMIT)?;
+        if details.document.id != id {
+            return Err(Error::InvalidResponse);
+        }
+        // VID sometimes supplies the version only in the list. Keep the details if that lookup fails.
+        if details
+            .document
+            .version
+            .as_deref()
+            .is_none_or(|v| v.trim().is_empty())
+        {
+            details.document.version = self.listed_document_version(id).ok();
+        }
+        Ok(details)
+    }
+
+    fn listed_document_version(&self, id: i32) -> Result<String, Error> {
+        validate_document_id(id)?;
+        let lookup = self
+            .authenticated("doc")?
+            .query(&[("id", id), ("atgrieztIerakstus", 1)])?;
+        let documents: Vec<Document> = fetch_json(lookup, DEFAULT_JSON_LIMIT)?;
+        let document =
+            documents
+                .into_iter()
+                .find(|doc| doc.id == id)
+                .ok_or(Error::InvalidInput(
+                    "No accessible EDS document with this ID",
+                ))?;
+        document
+            .version
+            .filter(|v| !v.trim().is_empty())
+            .ok_or(Error::InvalidResponse)
     }
 
     fn documents_request(&self, query: &DocumentQuery) -> Result<Get<'_>, Error> {
@@ -224,20 +265,7 @@ fn omit_file_data(value: &mut serde_json::Value) {
 
 impl Eds {
     pub fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
-        validate_document_id(id)?;
-        // VID may omit the version on /doc/{id} even when the list includes it.
-        let lookup = self
-            .authenticated("doc")?
-            .query(&[("id", id), ("atgrieztIerakstus", 1)])?;
-        let documents: Vec<Document> = fetch_json(lookup, DEFAULT_JSON_LIMIT)?;
-        let document =
-            documents
-                .into_iter()
-                .find(|doc| doc.id == id)
-                .ok_or(Error::InvalidInput(
-                    "No accessible EDS document with this ID",
-                ))?;
-        let version = document.version.ok_or(Error::InvalidResponse)?;
+        let version = self.listed_document_version(id)?;
         let route = content_route(&version).ok_or(Error::InvalidInput(
             "No supported EDS content route for this version. Use get_document for metadata and feedback.",
         ))?;

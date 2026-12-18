@@ -39,12 +39,12 @@ const TOOLS: &[Tool] = &[
     tool!(
         documents::list_documents,
         documents::ListDocuments,
-        "List EDS document metadata by ID, type, status, creation date, submission date or tax period. Filters can be combined. Use next_offset with the same filters to request another page. A full final page may be followed by an empty page."
+        "List EDS document metadata by ID, type, status, creation date, submission date or tax period. Includes submission and deletion permissions, archive status and whether VID has replied. Use next_offset with the same filters to request another page. A full final page may be followed by an empty page."
     ),
     tool!(
         documents::get_document,
         documents::GetDocument,
-        "Get metadata, validation messages and VID replies for one EDS document by ID. Excludes declaration contents and attachments."
+        "Get metadata, permissions, validation messages and VID replies for one EDS document by ID. Excludes declaration contents and attachments."
     ),
     tool!(
         documents::get_document_content,

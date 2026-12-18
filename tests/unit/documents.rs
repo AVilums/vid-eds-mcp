@@ -139,7 +139,13 @@ fn rejects_invalid_filters() {
 
 #[test]
 fn page_exposes_only_metadata() {
-    let bytes=br#"[{"Id":42,"DokumentaVeids":"Example","Izveidots":"2025-01-01","StatussId":2,"Statuss":"Accepted","IrBridinajumi":false,"Papildinformacija":"private","Iesniegts":null}]"#;
+    let bytes = br#"[{
+        "Id":42,"DokumentaVeids":"Example","Izveidots":"2025-01-01",
+        "StatussId":2,"Statuss":"Accepted","IrBridinajumi":false,
+        "VarIesniegt":false,"VarDzest":false,"IrSanemtasAtbildes":true,
+        "Arhivets":true,"Papildinformacija":"Example note",
+        "SanemtasAtbildes":[{"Teksts":"private"}]
+    }]"#;
     let page = document_page(
         serde_json::from_slice(bytes).unwrap(),
         &DocumentQuery {
@@ -149,7 +155,13 @@ fn page_exposes_only_metadata() {
     )
     .unwrap();
     assert_eq!(page.next_offset, Some(4));
-    assert_eq!(page.documents[0].id, 42);
+    let document = &serde_json::to_value(&page).unwrap()["documents"][0];
+    assert_eq!(document["id"], 42);
+    assert_eq!(document["can_submit"], false);
+    assert_eq!(document["can_delete"], false);
+    assert_eq!(document["has_responses"], true);
+    assert_eq!(document["archived"], true);
+    assert_eq!(document["additional_info"], "Example note");
     assert!(!serde_json::to_string(&page).unwrap().contains("private"));
     assert_eq!(document_page(vec![], &query()).unwrap().next_offset, None);
     assert_eq!(
@@ -189,7 +201,7 @@ fn document_details_include_optional_feedback() {
         "StatussId":7,"Statuss":"Noraidīts","IrBridinajumi":true,
         "ParbaudesRezultats":{"Kluda":["Error"],"Bridinajums":["Warning"]},
         "SanemtasAtbildes":[{"Tips":"Example","Datums":"2026-01-02","Teksts":"Reply"}],
-        "Papildinformacija":"private"
+        "Papildinformacija":"Example note","VarDzest":true,"Arhivets":false
     });
     let details: DocumentDetails = serde_json::from_value(raw.clone()).unwrap();
     let result = serde_json::to_value(details).unwrap();
@@ -197,7 +209,10 @@ fn document_details_include_optional_feedback() {
     assert_eq!(result["validation"]["errors"][0], "Error");
     assert_eq!(result["validation"]["warnings"][0], "Warning");
     assert_eq!(result["responses"][0]["text"], "Reply");
-    assert!(result.get("Papildinformacija").is_none());
+    assert_eq!(result["additional_info"], "Example note");
+    assert_eq!(result["can_delete"], true);
+    assert_eq!(result["archived"], false);
+    assert!(result["can_submit"].is_null());
     raw["ParbaudesRezultats"] = serde_json::Value::Null;
     raw.as_object_mut().unwrap().remove("SanemtasAtbildes");
     let empty: DocumentDetails = serde_json::from_value(raw).unwrap();
