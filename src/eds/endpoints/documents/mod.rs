@@ -1,4 +1,7 @@
+mod attachments;
 mod validation;
+
+pub use attachments::Attachment;
 
 use crate::eds::{
     Eds, Error,
@@ -280,11 +283,7 @@ impl Eds {
         })
     }
 
-    pub(super) fn document_form(
-        &self,
-        id: i32,
-        limit: usize,
-    ) -> Result<(String, serde_json::Value), Error> {
+    fn document_form(&self, id: i32, limit: usize) -> Result<(String, serde_json::Value), Error> {
         let version = self.listed_document_version(id)?;
         let route = content_route(&version).ok_or(Error::InvalidInput(
             "No supported EDS content route for this version. Use get_document for metadata and feedback.",
@@ -299,5 +298,5 @@ impl Eds {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/documents.rs"]
+#[path = "../../../../tests/unit/documents/mod.rs"]
 mod tests;

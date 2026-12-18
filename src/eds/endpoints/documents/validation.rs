@@ -67,5 +67,5 @@ fn fresh_result(before: &DocumentDetails, after: &DocumentDetails) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/validation.rs"]
+#[path = "../../../../tests/unit/documents/validation.rs"]
 mod tests;

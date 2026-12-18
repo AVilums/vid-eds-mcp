@@ -139,5 +139,5 @@ fn collect(value: Value, files: &mut Vec<Attachment>) -> Result<(), Error> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/attachments.rs"]
+#[path = "../../../../tests/unit/documents/attachments.rs"]
 mod tests;

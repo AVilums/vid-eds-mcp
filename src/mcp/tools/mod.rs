@@ -1,11 +1,11 @@
 use crate::eds::{Eds, Error};
 use serde_json::{Value, json};
 
-mod attachments;
 mod documents;
 mod organization;
 mod reports;
 
+use documents::{attachments, validation};
 use reports::{employment, payments, residency, taxi};
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -124,8 +124,8 @@ const READ_TOOLS: &[Tool] = &[
 ];
 
 const VALIDATE: Tool = tool!(
-    documents::validate_document,
-    documents::ValidateDocument,
+    validation::validate_document,
+    validation::ValidateDocument,
     "Start EDS validation only after explicit user confirmation for this document. Never submits. Use get_document for existing results or pending checks. Do not retry automatically."
 );
 

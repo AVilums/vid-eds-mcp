@@ -1,3 +1,6 @@
+pub(super) mod attachments;
+pub(super) mod validation;
+
 use crate::eds::{DocumentQuery, Eds, Error};
 use serde::Serialize;
 
@@ -36,7 +39,7 @@ pub(super) struct ListDocuments {
 pub(super) struct GetDocument {
     /// Document ID returned by list_documents.
     #[schemars(range(min = 1))]
-    pub(super) id: i32,
+    id: i32,
 }
 
 pub(super) fn list_documents(eds: &Eds, input: ListDocuments) -> Result<impl Serialize, Error> {
@@ -71,26 +74,4 @@ pub(super) fn list_document_states(eds: &Eds, _: super::Empty) -> Result<impl Se
 
     let result = eds.list_document_states();
     result.map(|states| DocumentStates { states })
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ValidateDocument {
-    /// EDS document ID reviewed by the user.
-    #[schemars(range(min = 1))]
-    id: i32,
-    /// Set true only when the user explicitly requested validation of this ID.
-    confirm: bool,
-}
-
-pub(super) fn validate_document(
-    eds: &Eds,
-    input: ValidateDocument,
-) -> Result<impl Serialize, Error> {
-    if !input.confirm {
-        return Err(Error::InvalidInput(
-            "Confirm validation for this document before proceeding",
-        ));
-    }
-    eds.validate_document(input.id)
 }
