@@ -1,5 +1,6 @@
 use super::Error;
 
+pub mod attachments;
 pub mod documents;
 pub mod organization;
 pub mod reports;

@@ -36,6 +36,8 @@ fn stdio_tools() {
         "list_documents",
         "get_document",
         "get_document_content",
+        "list_document_attachments",
+        "get_document_attachment",
         "list_departments",
         "list_officials",
         "get_budget_payment_status",

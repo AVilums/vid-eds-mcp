@@ -36,7 +36,7 @@ pub(super) struct ListDocuments {
 pub(super) struct GetDocument {
     /// Document ID returned by list_documents.
     #[schemars(range(min = 1))]
-    id: i32,
+    pub(super) id: i32,
 }
 
 pub(super) fn list_documents(eds: &Eds, input: ListDocuments) -> Result<impl Serialize, Error> {

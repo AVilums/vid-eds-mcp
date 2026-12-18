@@ -265,21 +265,30 @@ fn omit_file_data(value: &mut serde_json::Value) {
 
 impl Eds {
     pub fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
-        let version = self.listed_document_version(id)?;
-        let route = content_route(&version).ok_or(Error::InvalidInput(
-            "No supported EDS content route for this version. Use get_document for metadata and feedback.",
-        ))?;
-        let request = self.authenticated(&format!("doc/{route}/{id}"))?;
-        let mut content: serde_json::Value = fetch_json(request, DEFAULT_JSON_LIMIT)?;
-        if !content.is_object() {
-            return Err(Error::InvalidResponse);
-        }
+        let (version, mut content) = self.document_form(id, DEFAULT_JSON_LIMIT)?;
         omit_file_data(&mut content);
         Ok(DocumentContent {
             id,
             version,
             content,
         })
+    }
+
+    pub(super) fn document_form(
+        &self,
+        id: i32,
+        limit: usize,
+    ) -> Result<(String, serde_json::Value), Error> {
+        let version = self.listed_document_version(id)?;
+        let route = content_route(&version).ok_or(Error::InvalidInput(
+            "No supported EDS content route for this version. Use get_document for metadata and feedback.",
+        ))?;
+        let request = self.authenticated(&format!("doc/{route}/{id}"))?;
+        let content: serde_json::Value = fetch_json(request, limit)?;
+        if !content.is_object() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok((version, content))
     }
 }
 

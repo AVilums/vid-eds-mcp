@@ -1,6 +1,7 @@
 use crate::eds::{Eds, Error};
 use serde_json::{Value, json};
 
+mod attachments;
 mod documents;
 mod organization;
 mod reports;
@@ -21,6 +22,9 @@ struct Tool {
 // One declaration binds the advertised name and schema to the typed handler.
 macro_rules! tool {
     ($module:ident::$handler:ident, $input:ty, $description:literal) => {
+        tool!($module::$handler, $input, $description, json_result)
+    };
+    ($module:ident::$handler:ident, $input:ty, $description:literal, $result:path) => {
         Tool {
             name: stringify!($handler),
             description: $description,
@@ -29,7 +33,7 @@ macro_rules! tool {
                 let input: $input = serde_json::from_value(args)
                     .map_err(|_| Error::InvalidInput("Arguments do not match the tool schema"))?;
                 let output = $module::$handler(eds, input)?;
-                serde_json::to_value(output).map_err(|_| Error::InvalidResponse)
+                $result(output)
             },
         }
     };
@@ -50,6 +54,17 @@ const TOOLS: &[Tool] = &[
         documents::get_document_content,
         documents::GetDocument,
         "Read declaration fields in their original VID format by document ID. Automatically resolves the form version. Excludes attachment bytes. Some versions only support get_document metadata."
+    ),
+    tool!(
+        attachments::list_document_attachments,
+        documents::GetDocument,
+        "List attachment IDs, filenames, hashes and sizes from one EDS document. Only files marked available can be retrieved. Excludes file bytes."
+    ),
+    tool!(
+        attachments::get_document_attachment,
+        attachments::GetAttachment,
+        "Retrieve one available attachment as an embedded binary resource using its document ID and attachment ID. Maximum file size 4 MiB.",
+        attachments::resource_result
     ),
     tool!(
         documents::list_document_states,
@@ -138,13 +153,14 @@ pub(super) fn call(eds: &Eds, params: &Value) -> Result<Value, (i64, String)> {
     if !args.is_object() {
         return Err((-32602, "Expected an object for arguments".into()));
     }
-    let (text, data) = match (tool.run)(eds, args) {
-        Ok(value) => (value.to_string(), Some(value)),
-        Err(error) => (error.to_string(), None),
-    };
-    let mut result = json!({"content":[{"type":"text","text":text}],"isError":data.is_none()});
-    if let Some(data) = data {
-        result["structuredContent"] = data;
-    }
+    Ok((tool.run)(eds, args).unwrap_or_else(
+        |error| json!({"content":[{"type":"text","text":error.to_string()}],"isError":true}),
+    ))
+}
+
+fn json_result(output: impl serde::Serialize) -> Result<Value, Error> {
+    let data = serde_json::to_value(output).map_err(|_| Error::InvalidResponse)?;
+    let mut result = json!({"content":[{"type":"text","text":data.to_string()}],"isError":false});
+    result["structuredContent"] = data;
     Ok(result)
 }
