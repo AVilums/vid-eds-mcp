@@ -1,3 +1,5 @@
+use crate::mcp::{HttpConfig, valid_authority};
+
 #[derive(Default)]
 pub struct Settings {
     pub validation_enabled: bool,
@@ -19,12 +21,6 @@ impl Settings {
             key: std::env::var("VID_EDS_KEY").ok(),
         })
     }
-}
-
-pub struct HttpConfig {
-    pub bind: std::net::SocketAddr,
-    pub public_host: Option<String>,
-    pub access_key: String,
 }
 
 impl HttpConfig {
@@ -56,30 +52,4 @@ impl HttpConfig {
             access_key,
         })
     }
-}
-
-pub fn valid_authority(authority: &str) -> bool {
-    let host = match authority.rsplit_once(':') {
-        Some((host, port)) if !authority.ends_with(']') => {
-            if port.is_empty()
-                || !port.bytes().all(|b| b.is_ascii_digit())
-                || port.parse::<u16>().is_err()
-            {
-                return false;
-            }
-            host
-        }
-        _ => authority,
-    };
-    if host.starts_with('[') && host.ends_with(']') {
-        return host[1..host.len() - 1]
-            .parse::<std::net::Ipv6Addr>()
-            .is_ok();
-    }
-    host.split('.').all(|label| {
-        !label.is_empty()
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    })
 }

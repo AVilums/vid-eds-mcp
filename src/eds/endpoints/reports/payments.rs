@@ -2,7 +2,8 @@ use crate::eds::{
     Eds, Error,
     client::Get,
     endpoints::{
-        next_offset, validate_date, validate_optional_text, validate_page, validate_period,
+        default_limit, deserialize_limit, deserialize_offset, next_offset, validate_date,
+        validate_optional_text, validate_page, validate_period,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -70,20 +71,33 @@ impl Eds {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ListPaymentTransactions")]
 pub struct TransactionQuery {
-    #[serde(rename = "periodsNo")]
-    pub period_from: String,
-    #[serde(rename = "periodsLidz")]
-    pub period_until: String,
-    #[serde(rename = "saistibasDokumentaNr")]
-    pub obligation_document_number: Option<String>,
-    #[serde(rename = "maksajumaUzdevumaNr")]
-    pub payment_order_number: Option<String>,
-    #[serde(rename = "izlaistIerakstus")]
-    pub offset: i32,
-    #[serde(rename = "atgrieztIerakstus")]
-    pub limit: i32,
+    /// Start date in YYYY-MM-DD format, earliest 2021-01-01.
+    #[serde(rename(serialize = "periodsNo"))]
+    period_from: String,
+    /// End date in YYYY-MM-DD format.
+    #[serde(rename(serialize = "periodsLidz"))]
+    period_until: String,
+    /// Document number from a budget payment status obligation.
+    #[schemars(length(min = 1, max = 250))]
+    #[serde(rename(serialize = "saistibasDokumentaNr"))]
+    obligation_document_number: Option<String>,
+    #[schemars(length(min = 1, max = 250))]
+    #[serde(rename(serialize = "maksajumaUzdevumaNr"))]
+    payment_order_number: Option<String>,
+    /// Zero-based number of records to skip.
+    #[schemars(!default, with = "Option<i32>", range(min = 0))]
+    #[serde(rename(serialize = "izlaistIerakstus"))]
+    #[serde(default, deserialize_with = "deserialize_offset")]
+    offset: i32,
+    /// Page size, defaults to 10.
+    #[schemars(!default, with = "Option<i32>", range(min = 1, max = 100))]
+    #[serde(rename(serialize = "atgrieztIerakstus"))]
+    #[serde(default = "default_limit", deserialize_with = "deserialize_limit")]
+    limit: i32,
 }
 
 impl TransactionQuery {

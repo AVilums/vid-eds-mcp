@@ -1,8 +1,8 @@
-use crate::{eds::Eds, mcp::protocol::respond};
+use crate::mcp::{Registry, protocol::respond};
 use std::io::{self, BufRead, Read, Write};
 
 /// Bound concurrent work and apply backpressure when every worker is busy.
-pub fn serve_stdio(eds: &Eds) -> io::Result<()> {
+pub fn serve_stdio(tools: &Registry<impl Sync>) -> io::Result<()> {
     use std::sync::{Mutex, mpsc};
     const WORKERS: usize = 8;
     let (send, rx) = mpsc::sync_channel::<Vec<u8>>(WORKERS);
@@ -13,7 +13,7 @@ pub fn serve_stdio(eds: &Eds) -> io::Result<()> {
                 loop {
                     let next = receive.lock().unwrap().recv();
                     let Ok(line) = next else { break };
-                    if let Some(reply) = respond(eds, &line) {
+                    if let Some(reply) = respond(tools, &line) {
                         let mut out = io::stdout().lock();
                         let _ = writeln!(out, "{reply}").and_then(|()| out.flush());
                     }

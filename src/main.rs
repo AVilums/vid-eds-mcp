@@ -4,11 +4,9 @@ mod config;
 mod eds;
 mod http;
 mod mcp;
+mod tools;
 
-use crate::{
-    config::{HttpConfig, Settings},
-    eds::Eds,
-};
+use crate::{config::Settings, eds::Eds, mcp::HttpConfig};
 use std::{error::Error, process::ExitCode};
 
 const NAME: &str = env!("CARGO_PKG_NAME");
@@ -45,11 +43,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     match command.as_deref() {
         Some("--help" | "-h" | "help") => println!("{NAME} {HELP}"),
         Some("--version" | "-V") => println!("{NAME} {}", env!("CARGO_PKG_VERSION")),
-        None => mcp::serve_stdio(&Eds::new(Settings::load(path)?))?,
+        None => mcp::serve_stdio(&tools::registry(Settings::load(path)?))?,
         Some("serve") => {
             let settings = Settings::load(path)?;
             let config = HttpConfig::load(&settings)?;
-            mcp::serve_http(&Eds::new(settings), &config)?;
+            mcp::serve_http(&tools::registry(settings), &config)?;
         }
         Some("status") => {
             let eds = Eds::new(Settings::load(path)?);

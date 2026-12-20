@@ -1,4 +1,5 @@
 use super::Error;
+use serde::{Deserialize, Deserializer};
 
 pub mod documents;
 pub mod organization;
@@ -49,6 +50,19 @@ fn validate_date_range(
         return Err(Error::InvalidInput(order_error));
     }
     Ok(())
+}
+
+// Omitted fields and explicit nulls use the same pagination defaults.
+fn default_limit() -> i32 {
+    10
+}
+
+fn deserialize_limit<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
+    Ok(Option::<i32>::deserialize(d)?.unwrap_or(default_limit()))
+}
+
+fn deserialize_offset<'de, D: Deserializer<'de>>(d: D) -> Result<i32, D::Error> {
+    Ok(Option::<i32>::deserialize(d)?.unwrap_or_default())
 }
 
 fn validate_page(offset: i32, limit: i32) -> Result<(), Error> {

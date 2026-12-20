@@ -3,35 +3,54 @@ mod validation;
 
 pub use attachments::Attachment;
 
+use super::{default_limit, deserialize_limit, deserialize_offset};
 use crate::eds::{
     Eds, Error,
     client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, Get},
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ListDocuments")]
 pub struct DocumentQuery {
-    pub id: Option<i32>,
-    #[serde(rename = "statussId")]
-    pub status_id: Option<i32>,
-    #[serde(rename = "dokumentaVeidsKods")]
-    pub document_type: Option<String>,
-    #[serde(rename = "izveidotsNo")]
-    pub created_from: Option<String>,
-    #[serde(rename = "izveidotsLidz")]
-    pub created_until: Option<String>,
-    #[serde(rename = "iesniegtsNo")]
-    pub submitted_from: Option<String>,
-    #[serde(rename = "iesniegtsLidz")]
-    pub submitted_until: Option<String>,
-    #[serde(rename = "periodsNo")]
-    pub period_from: Option<String>,
-    #[serde(rename = "periodsLidz")]
-    pub period_until: Option<String>,
-    #[serde(rename = "atgrieztIerakstus")]
-    pub limit: i32,
-    #[serde(rename = "izlaistIerakstus")]
-    pub offset: i32,
+    /// Match a single EDS document by ID.
+    #[schemars(range(min = 1))]
+    id: Option<i32>,
+    /// Resolve Latvian status labels using list_document_states.
+    #[serde(rename(serialize = "statussId"))]
+    status_id: Option<i32>,
+    /// VID document type code.
+    #[serde(rename(serialize = "dokumentaVeidsKods"))]
+    document_type: Option<String>,
+    /// Creation date lower bound, YYYY-MM-DD.
+    #[serde(rename(serialize = "izveidotsNo"))]
+    created_from: Option<String>,
+    /// Creation date upper bound, YYYY-MM-DD.
+    #[serde(rename(serialize = "izveidotsLidz"))]
+    created_until: Option<String>,
+    /// Submission date lower bound, YYYY-MM-DD.
+    #[serde(rename(serialize = "iesniegtsNo"))]
+    submitted_from: Option<String>,
+    /// Submission date upper bound, YYYY-MM-DD.
+    #[serde(rename(serialize = "iesniegtsLidz"))]
+    submitted_until: Option<String>,
+    /// Start of the tax period covered by the document, YYYY-MM-DD.
+    #[serde(rename(serialize = "periodsNo"))]
+    period_from: Option<String>,
+    /// End of the tax period covered by the document, YYYY-MM-DD.
+    #[serde(rename(serialize = "periodsLidz"))]
+    period_until: Option<String>,
+    /// Page size, defaults to 10.
+    #[schemars(!default, with = "Option<i32>", range(min = 1, max = 100))]
+    #[serde(rename(serialize = "atgrieztIerakstus"))]
+    #[serde(default = "default_limit", deserialize_with = "deserialize_limit")]
+    limit: i32,
+    /// Zero-based number of records to skip.
+    #[schemars(!default, with = "Option<i32>", range(min = 0))]
+    #[serde(rename(serialize = "izlaistIerakstus"))]
+    #[serde(default, deserialize_with = "deserialize_offset")]
+    offset: i32,
 }
 
 fn validate_document_id(id: i32) -> Result<(), Error> {

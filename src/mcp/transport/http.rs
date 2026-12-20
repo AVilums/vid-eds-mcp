@@ -1,12 +1,42 @@
 //! Stateless Streamable HTTP. Each POST has at most one JSON response.
 use crate::{
-    config::{HttpConfig, valid_authority},
-    eds::Eds,
     http::{self, Request, Response},
-    mcp::protocol,
+    mcp::{Registry, protocol},
 };
 use std::{io, net::TcpListener};
 use subtle::ConstantTimeEq;
+
+pub struct HttpConfig {
+    pub bind: std::net::SocketAddr,
+    pub public_host: Option<String>,
+    pub access_key: String,
+}
+
+pub fn valid_authority(authority: &str) -> bool {
+    let host = match authority.rsplit_once(':') {
+        Some((host, port)) if !authority.ends_with(']') => {
+            if port.is_empty()
+                || !port.bytes().all(|b| b.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return false;
+            }
+            host
+        }
+        _ => authority,
+    };
+    if host.starts_with('[') && host.ends_with(']') {
+        return host[1..host.len() - 1]
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok();
+    }
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+}
 
 fn allowed_host(host: &str, config: &HttpConfig) -> bool {
     if !valid_authority(host) {
@@ -25,7 +55,7 @@ fn allowed_host(host: &str, config: &HttpConfig) -> bool {
             .is_some_and(|h| host.eq_ignore_ascii_case(h))
 }
 
-fn endpoint(eds: &Eds, config: &HttpConfig, request: &Request) -> Response {
+fn endpoint(tools: &Registry<impl Sync>, config: &HttpConfig, request: &Request) -> Response {
     if request.target.split('?').next() != Some("/mcp") {
         return Response::empty(404);
     }
@@ -64,14 +94,14 @@ fn endpoint(eds: &Eds, config: &HttpConfig, request: &Request) -> Response {
     {
         return Response::empty(400);
     }
-    match protocol::respond(eds, &request.body) {
+    match protocol::respond(tools, &request.body) {
         Some(reply) => Response::json(200, reply),
         None => Response::empty(202),
     }
 }
 
-pub fn serve_http(eds: &Eds, config: &HttpConfig) -> io::Result<()> {
+pub fn serve_http(tools: &Registry<impl Sync>, config: &HttpConfig) -> io::Result<()> {
     let listener = TcpListener::bind(config.bind)?;
     eprintln!("Serving MCP on {}", listener.local_addr()?);
-    http::serve(listener, &|request| endpoint(eds, config, request))
+    http::serve(listener, &|request| endpoint(tools, config, request))
 }

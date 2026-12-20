@@ -1,28 +1,47 @@
 use crate::eds::{
     Eds, Error,
-    endpoints::{next_offset, validate_optional_text, validate_page, validate_period},
+    endpoints::{
+        default_limit, deserialize_limit, deserialize_offset, next_offset, validate_optional_text,
+        validate_page, validate_period,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ListTaxiCarriages")]
 pub struct TaxiQuery {
-    #[serde(rename = "periodsNo")]
-    pub period_from: String,
-    #[serde(rename = "periodsLidz")]
-    pub period_until: String,
-    #[serde(rename = "parSevi")]
-    pub own_records: Option<bool>,
-    #[serde(rename = "parvadatajaRegNr")]
-    pub carrier_number: Option<String>,
-    #[serde(rename = "autovaditajaPersonasKods")]
-    pub driver_code: Option<String>,
-    #[serde(rename = "transportlidzeklaNr")]
-    pub vehicle_number: Option<String>,
-    #[serde(rename = "izlaistIerakstus")]
-    pub offset: i32,
-    #[serde(rename = "atgrieztIerakstus")]
-    pub limit: i32,
+    /// Start date in YYYY-MM-DD format.
+    #[serde(rename(serialize = "periodsNo"))]
+    period_from: String,
+    /// End date in YYYY-MM-DD format.
+    #[serde(rename(serialize = "periodsLidz"))]
+    period_until: String,
+    /// Select data received on behalf of the configured taxpayer.
+    #[serde(rename(serialize = "parSevi"))]
+    own_records: Option<bool>,
+    #[schemars(length(min = 1, max = 11))]
+    #[serde(rename(serialize = "parvadatajaRegNr"))]
+    carrier_number: Option<String>,
+    /// Driver personal code or VID registration code.
+    #[schemars(length(min = 1, max = 25))]
+    #[serde(rename(serialize = "autovaditajaPersonasKods"))]
+    driver_code: Option<String>,
+    /// Vehicle registration plate.
+    #[schemars(length(min = 1, max = 12))]
+    #[serde(rename(serialize = "transportlidzeklaNr"))]
+    vehicle_number: Option<String>,
+    /// Zero-based offset. Use next_offset to continue.
+    #[schemars(!default, with = "Option<i32>", range(min = 0))]
+    #[serde(rename(serialize = "izlaistIerakstus"))]
+    #[serde(default, deserialize_with = "deserialize_offset")]
+    offset: i32,
+    /// Defaults to 10.
+    #[schemars(!default, with = "Option<i32>", range(min = 1, max = 100))]
+    #[serde(rename(serialize = "atgrieztIerakstus"))]
+    #[serde(default = "default_limit", deserialize_with = "deserialize_limit")]
+    limit: i32,
 }
 
 #[derive(Deserialize, Serialize)]

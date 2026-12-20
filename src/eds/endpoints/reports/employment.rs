@@ -47,20 +47,30 @@ struct Employee {
     period_until: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "ListTaxBooks")]
 pub struct TaxBookQuery {
-    #[serde(rename = "periodsNo")]
-    pub period_from: String,
-    #[serde(rename = "periodsLidz")]
-    pub period_until: Option<String>,
-    #[serde(rename = "tikaiIzmainas")]
-    pub changes_only: Option<bool>,
-    #[serde(rename = "iesniedzejs")]
-    pub submitter_code: Option<String>,
-    #[serde(rename = "pmnmIzmainas")]
-    pub minimum_changes: Option<i32>,
-    #[serde(rename = "neattelotAtvieglojumus")]
-    pub exclude_prior_reliefs: Option<i32>,
+    /// Start date in YYYY-MM-DD format.
+    #[serde(rename(serialize = "periodsNo"))]
+    period_from: String,
+    /// Optional end date in YYYY-MM-DD format.
+    #[serde(rename(serialize = "periodsLidz"))]
+    period_until: Option<String>,
+    /// Return only books with changes.
+    #[serde(rename(serialize = "tikaiIzmainas"))]
+    changes_only: Option<bool>,
+    /// Personal code of the tax book submitter.
+    #[schemars(length(min = 1, max = 11))]
+    #[serde(rename(serialize = "iesniedzejs"))]
+    submitter_code: Option<String>,
+    /// Projected monthly tax-free minimum changes. 0 excludes them, 1 includes them, 2 selects only them.
+    #[schemars(range(min = 0, max = 2))]
+    #[serde(rename(serialize = "pmnmIzmainas"))]
+    minimum_changes: Option<i32>,
+    /// VID integer flag for hiding reliefs effective before the reporting period.
+    #[serde(rename(serialize = "neattelotAtvieglojumus"))]
+    exclude_prior_reliefs: Option<i32>,
 }
 
 #[derive(Deserialize, Serialize)]

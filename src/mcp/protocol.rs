@@ -1,7 +1,6 @@
 //! MCP over JSON-RPC: the handshake, the tool list and tool calls.
 
-use super::tools;
-use crate::eds::Eds;
+use super::Registry;
 use serde_json::{Value, json};
 
 /// Protocol revisions this server answers, oldest first. From 2026-07-28 on,
@@ -19,7 +18,7 @@ fn server_info() -> Value {
 }
 
 /// Answers one JSON-RPC message. Notifications and client responses get no reply.
-fn handle(eds: &Eds, message: &Value) -> Option<Value> {
+fn handle<C>(tools: &Registry<C>, message: &Value) -> Option<Value> {
     let invalid = || Some(error(&Value::Null, INVALID_REQUEST, "Invalid request"));
     if message["jsonrpc"] != "2.0" {
         return invalid();
@@ -75,8 +74,10 @@ fn handle(eds: &Eds, message: &Value) -> Option<Value> {
             "_meta": {"io.modelcontextprotocol/serverInfo": server_info()}
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(tools::list(eds)),
-        "tools/call" => tools::call(eds, params),
+        "tools/list" => Ok(tools.list()),
+        "tools/call" => tools
+            .call(params)
+            .map_err(|message| (INVALID_PARAMS, message.into())),
         _ => Err((METHOD_NOT_FOUND, format!("Method not found: {method}"))),
     };
     Some(match result {
@@ -103,9 +104,9 @@ fn error(id: &Value, code: i64, message: &str) -> Value {
 }
 
 /// One MCP request per message. A batch could trigger unbounded upstream calls.
-pub(super) fn respond(eds: &Eds, bytes: &[u8]) -> Option<String> {
+pub(super) fn respond<C>(tools: &Registry<C>, bytes: &[u8]) -> Option<String> {
     let reply = match serde_json::from_slice::<Value>(bytes) {
-        Ok(message) => handle(eds, &message)?,
+        Ok(message) => handle(tools, &message)?,
         Err(_) => error(&Value::Null, -32700, "Parse error"),
     };
     Some(reply.to_string())
