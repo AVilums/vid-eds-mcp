@@ -11,7 +11,8 @@ use crate::{
 };
 use std::{error::Error, process::ExitCode};
 
-const HELP: &str = "vid-eds-mcp [--env-file PATH] [command]
+const NAME: &str = env!("CARGO_PKG_NAME");
+const HELP: &str = "[--env-file PATH] [command]
 
   status    Check VID connectivity by listing document states
   serve     Serve MCP at /mcp on VID_EDS_BIND (default 127.0.0.1:8081)
@@ -42,32 +43,20 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err("Expected one command. See --help".into());
     }
     match command.as_deref() {
-        Some("--help" | "-h" | "help") => println!("{HELP}"),
-        Some("--version" | "-V") => println!("vid-eds-mcp {}", env!("CARGO_PKG_VERSION")),
-        None | Some("serve" | "status") => {
-            if let Some(path) = path {
-                dotenvy::from_path(path)
-                    .map_err(|_| "Cannot load the specified environment file")?;
-            } else if let Err(e) = dotenvy::from_path(".env")
-                && !e.not_found()
-            {
-                return Err("Cannot load .env".into());
-            }
-            let settings = Settings::load();
-            if command.as_deref() == Some("serve") {
-                let config = HttpConfig::load(&settings)?;
-                mcp::serve_http(&Eds::new(settings), &config)?;
-            } else {
-                let eds = Eds::new(settings);
-                if command.is_some() {
-                    println!(
-                        "VID returned {} document states.",
-                        eds.list_document_states()?.len()
-                    );
-                } else {
-                    mcp::serve_stdio(&eds)?;
-                }
-            }
+        Some("--help" | "-h" | "help") => println!("{NAME} {HELP}"),
+        Some("--version" | "-V") => println!("{NAME} {}", env!("CARGO_PKG_VERSION")),
+        None => mcp::serve_stdio(&Eds::new(Settings::load(path)?))?,
+        Some("serve") => {
+            let settings = Settings::load(path)?;
+            let config = HttpConfig::load(&settings)?;
+            mcp::serve_http(&Eds::new(settings), &config)?;
+        }
+        Some("status") => {
+            let eds = Eds::new(Settings::load(path)?);
+            println!(
+                "VID returned {} document states.",
+                eds.list_document_states()?.len()
+            );
         }
         _ => return Err("Unknown command. See --help".into()),
     }

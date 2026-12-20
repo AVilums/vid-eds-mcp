@@ -62,15 +62,11 @@ impl OfficialQuery {
                 "Official name must be at most 200 characters",
             ));
         }
-        if self
-            .personal_code
-            .as_deref()
-            .is_some_and(|code| code.trim().is_empty() || code.chars().count() > 11)
-        {
-            return Err(Error::InvalidInput(
-                "Provide 1–11 characters or omit personal_code",
-            ));
-        }
+        super::validate_optional_text(
+            self.personal_code.as_deref(),
+            11,
+            "Provide 1–11 characters or omit personal_code",
+        )?;
         super::validate_date_range(
             self.started_from.as_deref(),
             self.started_until.as_deref(),

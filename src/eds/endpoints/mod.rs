@@ -4,6 +4,17 @@ pub mod documents;
 pub mod organization;
 pub mod reports;
 
+fn validate_optional_text(
+    value: Option<&str>,
+    max: usize,
+    message: &'static str,
+) -> Result<(), Error> {
+    if value.is_some_and(|s| s.trim().is_empty() || s.chars().count() > max) {
+        return Err(Error::InvalidInput(message));
+    }
+    Ok(())
+}
+
 fn validate_date(date: &str) -> Result<(), Error> {
     if date.len() == 10
         && date

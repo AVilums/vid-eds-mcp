@@ -1,7 +1,9 @@
 use crate::eds::{
     Eds, Error,
     client::Get,
-    endpoints::{next_offset, validate_date, validate_page, validate_period},
+    endpoints::{
+        next_offset, validate_date, validate_optional_text, validate_page, validate_period,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -93,15 +95,12 @@ impl TransactionQuery {
             ));
         }
         validate_page(self.offset, self.limit)?;
-        for number in [&self.obligation_document_number, &self.payment_order_number]
-            .into_iter()
-            .flatten()
-        {
-            if number.trim().is_empty() || number.chars().count() > 250 {
-                return Err(Error::InvalidInput(
-                    "Provide 1–250 characters per reference number or omit the filter",
-                ));
-            }
+        for number in [&self.obligation_document_number, &self.payment_order_number] {
+            validate_optional_text(
+                number.as_deref(),
+                250,
+                "Provide 1–250 characters per reference number or omit the filter",
+            )?;
         }
         Ok(())
     }

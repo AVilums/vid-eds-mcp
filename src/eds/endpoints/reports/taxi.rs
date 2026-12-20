@@ -1,6 +1,6 @@
 use crate::eds::{
     Eds, Error,
-    endpoints::{next_offset, validate_page, validate_period},
+    endpoints::{next_offset, validate_optional_text, validate_page, validate_period},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -65,30 +65,21 @@ impl Eds {
     pub fn list_taxi_carriages(&self, query: TaxiQuery) -> Result<TaxiPage, Error> {
         validate_period(&query.period_from, Some(&query.period_until))?;
         validate_page(query.offset, query.limit)?;
-        for (value, max, message) in [
-            (
-                &query.carrier_number,
-                11,
-                "Use a carrier number of 1–11 characters",
-            ),
-            (
-                &query.driver_code,
-                25,
-                "Use a driver code of 1–25 characters",
-            ),
-            (
-                &query.vehicle_number,
-                12,
-                "Use a vehicle number of 1–12 characters",
-            ),
-        ] {
-            if value
-                .as_ref()
-                .is_some_and(|s| s.trim().is_empty() || s.chars().count() > max)
-            {
-                return Err(Error::InvalidInput(message));
-            }
-        }
+        validate_optional_text(
+            query.carrier_number.as_deref(),
+            11,
+            "Use a carrier number of 1–11 characters",
+        )?;
+        validate_optional_text(
+            query.driver_code.as_deref(),
+            25,
+            "Use a driver code of 1–25 characters",
+        )?;
+        validate_optional_text(
+            query.vehicle_number.as_deref(),
+            12,
+            "Use a vehicle number of 1–12 characters",
+        )?;
         let mut page: TaxiPage = self
             .authenticated("reports/taxicarriages")?
             .query(&query)?

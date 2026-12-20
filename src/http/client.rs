@@ -59,8 +59,9 @@ impl Client {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let mut request = format!(
-            "GET {path} HTTP/1.1\r\nhost: {}\r\nuser-agent: vid-eds-mcp/{}\r\naccept: application/json\r\n",
+            "GET {path} HTTP/1.1\r\nhost: {}\r\nuser-agent: {}/{}\r\naccept: application/json\r\n",
             self.host,
+            env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION")
         );
         if let Some(key) = bearer {

@@ -10,3 +10,16 @@ fn only_full_pages_have_a_next_offset() {
         Err(Error::InvalidResponse)
     ));
 }
+
+#[test]
+fn optional_text_rejects_blanks_and_counts_characters() {
+    let check = |value| validate_optional_text(value, 2, "invalid filter");
+    assert!(check(None).is_ok());
+    assert!(check(Some("āč")).is_ok());
+    for value in ["", "  ", "āčē"] {
+        assert!(matches!(
+            check(Some(value)),
+            Err(Error::InvalidInput("invalid filter"))
+        ));
+    }
+}

@@ -1,6 +1,6 @@
 use crate::eds::{
     Eds, Error,
-    endpoints::{validate_date, validate_period},
+    endpoints::{validate_date, validate_optional_text, validate_period},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -125,15 +125,11 @@ impl Eds {
 
     pub fn list_tax_books(&self, query: TaxBookQuery) -> Result<TaxBooks, Error> {
         validate_period(&query.period_from, query.period_until.as_deref())?;
-        if query
-            .submitter_code
-            .as_ref()
-            .is_some_and(|s| s.trim().is_empty() || s.chars().count() > 11)
-        {
-            return Err(Error::InvalidInput(
-                "Use a submitter code of 1–11 characters",
-            ));
-        }
+        validate_optional_text(
+            query.submitter_code.as_deref(),
+            11,
+            "Use a submitter code of 1–11 characters",
+        )?;
         if query.minimum_changes.is_some_and(|n| !(0..=2).contains(&n)) {
             return Err(Error::InvalidInput("minimum_changes must be 0, 1 or 2"));
         }

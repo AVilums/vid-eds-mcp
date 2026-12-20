@@ -3,15 +3,22 @@ use std::io::{Read, Write};
 
 fn exchange(raw: &str) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let handler = Box::leak(Box::new(|request: &Request| {
-        Response::json(200, format!("{{\"echo\":{}}}", request.body.len()))
-    }));
-    thread::spawn(move || serve(listener, handler));
-    let mut stream = TcpStream::connect(address).unwrap();
+    let mut stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (peer, _) = listener.accept().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let worker = thread::spawn(move || {
+        connection(peer, &|request| {
+            Response::json(200, format!("{{\"echo\":{}}}", request.body.len()))
+        })
+        .unwrap();
+    });
     stream.write_all(raw.as_bytes()).unwrap();
+    stream.shutdown(Shutdown::Write).unwrap();
     let mut reply = String::new();
     stream.read_to_string(&mut reply).unwrap();
+    worker.join().unwrap();
     reply
 }
 
