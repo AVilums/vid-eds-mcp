@@ -1,4 +1,5 @@
 use crate::eds::{Eds, Error};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 mod documents;
@@ -16,7 +17,7 @@ struct Tool {
     name: &'static str,
     description: &'static str,
     schema: fn() -> schemars::Schema,
-    run: fn(&Eds, Value) -> Result<Value, Error>,
+    run: fn(&Eds, &Value) -> Result<Value, Error>,
 }
 
 // One declaration binds the advertised name and schema to the typed handler.
@@ -30,7 +31,7 @@ macro_rules! tool {
             description: $description,
             schema: || schemars::schema_for!($input),
             run: |eds, args| {
-                let input: $input = serde_json::from_value(args)
+                let input = <$input>::deserialize(args)
                     .map_err(|_| Error::InvalidInput("Arguments do not match the tool schema"))?;
                 let output = $module::$handler(eds, input)?;
                 $result(output)
@@ -157,10 +158,8 @@ pub(super) fn call(eds: &Eds, params: &Value) -> Result<Value, (i64, String)> {
     let (tool, _) = available(eds)
         .find(|(t, _)| t.name == name)
         .ok_or_else(|| (-32602, "Unknown tool".into()))?;
-    let args = params
-        .get("arguments")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    let empty = json!({});
+    let args = params.get("arguments").unwrap_or(&empty);
     if !args.is_object() {
         return Err((-32602, "Expected an object for arguments".into()));
     }

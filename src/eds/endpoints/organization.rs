@@ -1,7 +1,4 @@
-use crate::eds::{
-    Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, fetch_json},
-};
+use crate::eds::{Eds, Error};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -113,22 +110,16 @@ pub struct Officials {
 
 impl Eds {
     pub fn list_departments(&self) -> Result<Departments, Error> {
-        let departments = fetch_json(self.authenticated("departments")?, DEFAULT_JSON_LIMIT)?;
+        let departments = self.authenticated("departments")?.json()?;
         Ok(Departments { departments })
     }
 
     pub fn list_officials(&self, query: OfficialQuery) -> Result<Officials, Error> {
         query.validate()?;
-        let request = self.authenticated("officials")?.query(&query)?;
-        let officials: Vec<Official> = fetch_json(request, DEFAULT_JSON_LIMIT)?;
-        if officials.len() > query.limit as usize {
-            return Err(Error::InvalidResponse);
-        }
-        let next_offset =
-            (officials.len() == query.limit as usize).then(|| query.offset + query.limit);
+        let officials: Vec<Official> = self.authenticated("officials")?.query(&query)?.json()?;
         Ok(Officials {
+            next_offset: super::next_offset(officials.len(), query.offset, query.limit)?,
             officials,
-            next_offset,
         })
     }
 }
@@ -156,10 +147,7 @@ impl Eds {
         limit: i32,
     ) -> Result<Positions, Error> {
         super::validate_page(offset, limit)?;
-        let mut positions: Vec<Position> = fetch_json(
-            self.authenticated("officials/positions")?,
-            DEFAULT_JSON_LIMIT,
-        )?;
+        let mut positions: Vec<Position> = self.authenticated("officials/positions")?.json()?;
         let query = query.trim().to_lowercase();
         if !query.is_empty() {
             positions.retain(|p| {

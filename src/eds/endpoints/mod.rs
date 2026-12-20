@@ -48,3 +48,15 @@ fn validate_page(offset: i32, limit: i32) -> Result<(), Error> {
     }
     Ok(())
 }
+
+// VID doesn't return a total. A full page may be followed by an empty one.
+fn next_offset(count: usize, offset: i32, limit: i32) -> Result<Option<i32>, Error> {
+    if count > limit as usize {
+        return Err(Error::InvalidResponse);
+    }
+    Ok((count == limit as usize).then(|| offset + limit))
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/endpoints.rs"]
+mod tests;

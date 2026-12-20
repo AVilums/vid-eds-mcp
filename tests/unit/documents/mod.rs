@@ -141,7 +141,7 @@ fn rejects_invalid_filters() {
 }
 
 #[test]
-fn page_exposes_only_metadata() {
+fn listed_documents_expose_only_metadata() {
     let bytes = br#"[{
         "Id":42,"DokumentaVeids":"Example","Izveidots":"2025-01-01",
         "StatussId":2,"Statuss":"Accepted","IrBridinajumi":false,
@@ -149,35 +149,18 @@ fn page_exposes_only_metadata() {
         "Arhivets":true,"Papildinformacija":"Example note",
         "SanemtasAtbildes":[{"Teksts":"private"}]
     }]"#;
-    let page = document_page(
-        serde_json::from_slice(bytes).unwrap(),
-        &DocumentQuery {
-            offset: 3,
-            ..query()
-        },
-    )
-    .unwrap();
-    assert_eq!(page.next_offset, Some(4));
-    let document = &serde_json::to_value(&page).unwrap()["documents"][0];
+    let documents: Vec<Document> = serde_json::from_slice(bytes).unwrap();
+    let document = &serde_json::to_value(&documents).unwrap()[0];
     assert_eq!(document["id"], 42);
     assert_eq!(document["can_submit"], false);
     assert_eq!(document["can_delete"], false);
     assert_eq!(document["has_responses"], true);
     assert_eq!(document["archived"], true);
     assert_eq!(document["additional_info"], "Example note");
-    assert!(!serde_json::to_string(&page).unwrap().contains("private"));
-    assert_eq!(document_page(vec![], &query()).unwrap().next_offset, None);
-    assert_eq!(
-        document_page(
-            serde_json::from_slice(bytes).unwrap(),
-            &DocumentQuery {
-                limit: 10,
-                ..query()
-            }
-        )
-        .unwrap()
-        .next_offset,
-        None
+    assert!(
+        !serde_json::to_string(&documents)
+            .unwrap()
+            .contains("private")
     );
     assert!(serde_json::from_slice::<Vec<Document>>(b"[{}]").is_err());
 }

@@ -57,6 +57,15 @@ impl Get<'_> {
         Ok(self)
     }
 
+    pub(super) fn json<T: DeserializeOwned>(self) -> Result<T, Error> {
+        self.json_with_limit(DEFAULT_JSON_LIMIT)
+    }
+
+    pub(super) fn json_with_limit<T: DeserializeOwned>(self, limit: usize) -> Result<T, Error> {
+        let reply = self.send(limit)?;
+        serde_json::from_slice(&reply.body).map_err(|_| Error::InvalidResponse)
+    }
+
     pub(super) fn send(self, limit: usize) -> Result<Reply, Error> {
         let reply = self
             .http
@@ -70,9 +79,4 @@ impl Get<'_> {
             code => Err(Error::Status(code)),
         }
     }
-}
-
-pub(super) fn fetch_json<T: DeserializeOwned>(request: Get<'_>, limit: usize) -> Result<T, Error> {
-    let reply = request.send(limit)?;
-    serde_json::from_slice(&reply.body).map_err(|_| Error::InvalidResponse)
 }

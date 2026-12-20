@@ -1,7 +1,6 @@
 use crate::eds::{
     Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, fetch_json},
-    endpoints::{validate_page, validate_period},
+    endpoints::{next_offset, validate_page, validate_period},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -90,14 +89,11 @@ impl Eds {
                 return Err(Error::InvalidInput(message));
             }
         }
-        let request = self.authenticated("reports/taxicarriages")?.query(&query)?;
-        let mut page: TaxiPage = fetch_json(request, DEFAULT_JSON_LIMIT)?;
-        if page.carriages.len() > query.limit as usize {
-            return Err(Error::InvalidResponse);
-        }
-        if page.carriages.len() == query.limit as usize {
-            page.next_offset = Some(query.offset + query.limit)
-        }
+        let mut page: TaxiPage = self
+            .authenticated("reports/taxicarriages")?
+            .query(&query)?
+            .json()?;
+        page.next_offset = next_offset(page.carriages.len(), query.offset, query.limit)?;
         Ok(page)
     }
 }

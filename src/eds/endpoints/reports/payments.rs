@@ -1,7 +1,7 @@
 use crate::eds::{
     Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, Get, fetch_json},
-    endpoints::{validate_date, validate_page, validate_period},
+    client::Get,
+    endpoints::{next_offset, validate_date, validate_page, validate_period},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -64,7 +64,7 @@ impl Eds {
     }
 
     pub fn get_budget_payment_status(&self, date: &str) -> Result<BudgetPaymentStatus, Error> {
-        fetch_json(self.budget_payment_request(date)?, DEFAULT_JSON_LIMIT)
+        self.budget_payment_request(date)?.json()
     }
 }
 
@@ -153,16 +153,11 @@ impl Eds {
         query: TransactionQuery,
     ) -> Result<TransactionPage, Error> {
         query.validate()?;
-        let request = self
+        let mut page: TransactionPage = self
             .authenticated("reports/paymenttransactions")?
-            .query(&query)?;
-        let mut page: TransactionPage = fetch_json(request, DEFAULT_JSON_LIMIT)?;
-        if page.transactions.len() > query.limit as usize {
-            return Err(Error::InvalidResponse);
-        }
-        if page.transactions.len() == query.limit as usize {
-            page.next_offset = Some(query.offset + query.limit);
-        }
+            .query(&query)?
+            .json()?;
+        page.next_offset = next_offset(page.transactions.len(), query.offset, query.limit)?;
         Ok(page)
     }
 }

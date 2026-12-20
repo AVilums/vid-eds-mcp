@@ -5,7 +5,7 @@ pub use attachments::Attachment;
 
 use crate::eds::{
     Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, Get, fetch_json},
+    client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, Get},
 };
 use serde::{Deserialize, Serialize};
 
@@ -153,7 +153,7 @@ impl Eds {
     }
 
     fn document_details(&self, id: i32) -> Result<DocumentDetails, Error> {
-        let details: DocumentDetails = fetch_json(self.document_request(id)?, DEFAULT_JSON_LIMIT)?;
+        let details: DocumentDetails = self.document_request(id)?.json()?;
         if details.document.id != id {
             return Err(Error::InvalidResponse);
         }
@@ -176,10 +176,10 @@ impl Eds {
 
     fn listed_document_version(&self, id: i32) -> Result<String, Error> {
         validate_document_id(id)?;
-        let lookup = self
+        let documents: Vec<Document> = self
             .authenticated("doc")?
-            .query(&[("id", id), ("atgrieztIerakstus", 1)])?;
-        let documents: Vec<Document> = fetch_json(lookup, DEFAULT_JSON_LIMIT)?;
+            .query(&[("id", id), ("atgrieztIerakstus", 1)])?
+            .json()?;
         let document =
             documents
                 .into_iter()
@@ -199,20 +199,12 @@ impl Eds {
     }
 
     pub fn list_documents(&self, query: DocumentQuery) -> Result<DocumentPage, Error> {
-        let documents = fetch_json(self.documents_request(&query)?, DEFAULT_JSON_LIMIT)?;
-        document_page(documents, &query)
+        let documents: Vec<Document> = self.documents_request(&query)?.json()?;
+        Ok(DocumentPage {
+            next_offset: super::next_offset(documents.len(), query.offset, query.limit)?,
+            documents,
+        })
     }
-}
-
-fn document_page(documents: Vec<Document>, query: &DocumentQuery) -> Result<DocumentPage, Error> {
-    if documents.len() > query.limit as usize {
-        return Err(Error::InvalidResponse);
-    }
-    let next_offset = (documents.len() == query.limit as usize).then(|| query.offset + query.limit);
-    Ok(DocumentPage {
-        documents,
-        next_offset,
-    })
 }
 
 #[derive(Deserialize, Serialize)]
@@ -229,7 +221,8 @@ impl Eds {
     }
 
     pub fn list_document_states(&self) -> Result<Vec<DocumentState>, Error> {
-        fetch_json(self.states_request()?, DOCUMENT_STATES_LIMIT)
+        self.states_request()?
+            .json_with_limit(DOCUMENT_STATES_LIMIT)
     }
 }
 
@@ -288,8 +281,9 @@ impl Eds {
         let route = content_route(&version).ok_or(Error::InvalidInput(
             "No supported EDS content route for this version. Use get_document for metadata and feedback.",
         ))?;
-        let request = self.authenticated(&format!("doc/{route}/{id}"))?;
-        let content: serde_json::Value = fetch_json(request, limit)?;
+        let content: serde_json::Value = self
+            .authenticated(&format!("doc/{route}/{id}"))?
+            .json_with_limit(limit)?;
         if !content.is_object() {
             return Err(Error::InvalidResponse);
         }

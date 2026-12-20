@@ -1,8 +1,4 @@
-use crate::eds::{
-    Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, fetch_json},
-    endpoints::validate_period,
-};
+use crate::eds::{Eds, Error, endpoints::validate_period};
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize)]
@@ -32,10 +28,9 @@ impl Eds {
         until: &str,
     ) -> Result<ResidencyCertificates, Error> {
         validate_period(from, Some(until))?;
-        let request = self
-            .authenticated("reports/certificatesofresidency")?
-            .query(&[("periodsNo", from), ("periodsLidz", until)])?;
-        fetch_json(request, DEFAULT_JSON_LIMIT)
+        self.authenticated("reports/certificatesofresidency")?
+            .query(&[("periodsNo", from), ("periodsLidz", until)])?
+            .json()
     }
 }
 

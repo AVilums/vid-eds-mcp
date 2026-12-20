@@ -1,6 +1,5 @@
 use crate::eds::{
     Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, fetch_json},
     endpoints::{validate_date, validate_period},
 };
 use serde::{Deserialize, Serialize};
@@ -114,18 +113,14 @@ struct TaxBookEntry {
 
 impl Eds {
     pub fn list_dependents(&self) -> Result<Dependents, Error> {
-        fetch_json(
-            self.authenticated("reports/dependents")?,
-            DEFAULT_JSON_LIMIT,
-        )
+        self.authenticated("reports/dependents")?.json()
     }
 
     pub fn list_employee_work_periods(&self, as_of: &str) -> Result<EmployeeWorkPeriods, Error> {
         validate_date(as_of)?;
-        let request = self
-            .authenticated("reports/employeeworkperiods")?
-            .query(&[("stavoklisUz", as_of)])?;
-        fetch_json(request, DEFAULT_JSON_LIMIT)
+        self.authenticated("reports/employeeworkperiods")?
+            .query(&[("stavoklisUz", as_of)])?
+            .json()
     }
 
     pub fn list_tax_books(&self, query: TaxBookQuery) -> Result<TaxBooks, Error> {
@@ -142,8 +137,9 @@ impl Eds {
         if query.minimum_changes.is_some_and(|n| !(0..=2).contains(&n)) {
             return Err(Error::InvalidInput("minimum_changes must be 0, 1 or 2"));
         }
-        let request = self.authenticated("reports/taxbooks")?.query(&query)?;
-        fetch_json(request, DEFAULT_JSON_LIMIT)
+        self.authenticated("reports/taxbooks")?
+            .query(&query)?
+            .json()
     }
 }
 
