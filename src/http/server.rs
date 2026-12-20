@@ -103,6 +103,8 @@ enum Incoming {
 }
 
 fn connection(tcp: TcpStream, handler: &(dyn Fn(&Request) -> Response + Sync)) -> io::Result<()> {
+    // Send small response bodies without waiting for the header write to be acknowledged.
+    tcp.set_nodelay(true)?;
     let mut reader = BufReader::new(Conn {
         tcp,
         tls: None,
