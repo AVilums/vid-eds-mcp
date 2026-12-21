@@ -66,3 +66,15 @@ pub(super) fn get_budget_payment_status(
     let report = eds.get_budget_payment_status(&date)?;
     Ok(DatedReport { date, report })
 }
+
+pub(super) fn create_mnv6_draft(
+    eds: &Eds,
+    input: super::inputs::CreateMnV6Draft,
+) -> Result<impl Serialize, Error> {
+    if !input.confirm {
+        return Err(Error::InvalidInput(
+            "Confirm creation of the reviewed draft before proceeding",
+        ));
+    }
+    eds.create_mnv6_draft(input.form, &input.preview_id)
+}

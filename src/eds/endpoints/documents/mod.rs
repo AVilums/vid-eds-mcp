@@ -1,4 +1,6 @@
 mod attachments;
+mod drafts;
+pub use drafts::{MnV6, Previews};
 mod validation;
 
 pub use attachments::Attachment;
@@ -6,7 +8,7 @@ pub use attachments::Attachment;
 use super::{default_limit, deserialize_limit, deserialize_offset};
 use crate::eds::{
     Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, Get},
+    client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, EdsRequest},
 };
 use serde::{Deserialize, Serialize};
 
@@ -166,7 +168,7 @@ pub struct DocumentPage {
 }
 
 impl Eds {
-    fn document_request(&self, id: i32) -> Result<Get<'_>, Error> {
+    fn document_request(&self, id: i32) -> Result<EdsRequest<'_>, Error> {
         validate_document_id(id)?;
         self.authenticated(&format!("doc/{id}"))
     }
@@ -212,7 +214,7 @@ impl Eds {
             .ok_or(Error::InvalidResponse)
     }
 
-    fn documents_request(&self, query: &DocumentQuery) -> Result<Get<'_>, Error> {
+    fn documents_request(&self, query: &DocumentQuery) -> Result<EdsRequest<'_>, Error> {
         query.validate()?;
         self.authenticated("doc")?.query(query)
     }
@@ -235,7 +237,7 @@ pub struct DocumentState {
 }
 
 impl Eds {
-    fn states_request(&self) -> Result<Get<'_>, Error> {
+    fn states_request(&self) -> Result<EdsRequest<'_>, Error> {
         self.authenticated("doc/states")
     }
 

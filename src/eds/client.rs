@@ -1,4 +1,5 @@
 use super::Error;
+use super::endpoints::documents::Previews;
 use crate::{
     config::Settings,
     http::{Client, Reply},
@@ -10,6 +11,7 @@ pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
 pub(super) const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
 
 pub struct Eds {
+    pub(super) previews: Previews,
     http: Client,
     settings: Settings,
 }
@@ -17,16 +19,21 @@ pub struct Eds {
 impl Eds {
     pub fn new(settings: Settings) -> Self {
         Self {
+            previews: Previews::default(),
             http: Client::new("eds.vid.gov.lv"),
             settings,
         }
+    }
+
+    pub fn drafts_enabled(&self) -> bool {
+        self.settings.drafts_enabled
     }
 
     pub fn validation_enabled(&self) -> bool {
         self.settings.validation_enabled
     }
 
-    pub(super) fn authenticated(&self, path: &str) -> Result<Get<'_>, Error> {
+    pub(super) fn authenticated(&self, path: &str) -> Result<EdsRequest<'_>, Error> {
         let key = self
             .settings
             .key
@@ -34,7 +41,7 @@ impl Eds {
             .map(str::trim)
             .filter(|k| !k.is_empty())
             .ok_or(Error::MissingKey)?;
-        Ok(Get {
+        Ok(EdsRequest {
             http: &self.http,
             path: format!("/api/{path}"),
             key,
@@ -43,13 +50,13 @@ impl Eds {
 }
 
 // Intentionally no Debug implementation. Requests contain credentials.
-pub(super) struct Get<'a> {
+pub(super) struct EdsRequest<'a> {
     http: &'a Client,
     pub(super) path: String,
     key: &'a str,
 }
 
-impl Get<'_> {
+impl EdsRequest<'_> {
     pub(super) fn query(mut self, query: &impl Serialize) -> Result<Self, Error> {
         let encoded = serde_urlencoded::to_string(query).map_err(|_| Error::Request)?;
         self.path.push('?');
@@ -67,9 +74,17 @@ impl Get<'_> {
     }
 
     pub(super) fn send(self, limit: usize) -> Result<Reply, Error> {
+        self.exchange(None, limit)
+    }
+
+    pub(super) fn post_json(self, body: &str, limit: usize) -> Result<Reply, Error> {
+        self.exchange(Some(body), limit)
+    }
+
+    fn exchange(self, json: Option<&str>, limit: usize) -> Result<Reply, Error> {
         let reply = self
             .http
-            .get(&self.path, Some(self.key), limit)
+            .send(&self.path, Some(self.key), json, limit)
             .map_err(|e| match e.kind() {
                 io::ErrorKind::FileTooLarge => Error::TooLarge,
                 _ => Error::Request,
@@ -80,3 +95,7 @@ impl Get<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/eds_client.rs"]
+mod tests;

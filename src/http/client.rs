@@ -54,12 +54,13 @@ impl Client {
         }
     }
 
-    fn request(&self, path: &str, bearer: Option<&str>) -> io::Result<String> {
+    fn request(&self, path: &str, bearer: Option<&str>, json: Option<&str>) -> io::Result<String> {
         if !path.starts_with('/') || !path.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let method = if json.is_some() { "POST" } else { "GET" };
         let mut request = format!(
-            "GET {path} HTTP/1.1\r\nhost: {}\r\nuser-agent: {}/{}\r\naccept: application/json\r\n",
+            "{method} {path} HTTP/1.1\r\nhost: {}\r\nuser-agent: {}/{}\r\naccept: application/json\r\n",
             self.host,
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION")
@@ -70,13 +71,28 @@ impl Client {
             }
             write!(request, "authorization: Bearer {key}\r\n").unwrap();
         }
-        request.push_str("\r\n");
+        if let Some(body) = json {
+            write!(
+                request,
+                "content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        } else {
+            request.push_str("\r\n");
+        }
 
         Ok(request)
     }
 
-    pub fn get(&self, path: &str, bearer: Option<&str>, limit: usize) -> io::Result<Reply> {
-        let request = self.request(path, bearer)?;
+    pub fn send(
+        &self,
+        path: &str,
+        bearer: Option<&str>,
+        json: Option<&str>,
+        limit: usize,
+    ) -> io::Result<Reply> {
+        let request = self.request(path, bearer, json)?;
         let until = Instant::now() + Duration::from_secs(20);
         let mut conn = match self.take_idle() {
             Some(conn) => conn,

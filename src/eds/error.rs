@@ -1,6 +1,8 @@
 #[derive(Debug)]
 pub enum Error {
     InvalidInput(&'static str),
+    DraftUnknown,
+    DraftConflict,
     ValidationUnknown,
     MissingKey,
     Request,
@@ -13,6 +15,8 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidInput(message) => f.write_str(message),
+            Self::DraftUnknown => f.write_str("Draft creation outcome unknown. Check list_documents before creating another draft. Do not retry automatically"),
+            Self::DraftConflict => f.write_str("EDS returned HTTP 409. Check list_documents for an existing document for this period. Do not retry automatically"),
             Self::ValidationUnknown => f.write_str(
                 "Validation outcome unknown. Check get_document before requesting validation again",
             ),

@@ -3,7 +3,7 @@ mod endpoints;
 mod error;
 
 pub use client::Eds;
-pub use endpoints::documents::{Attachment, DocumentQuery};
+pub use endpoints::documents::{Attachment, DocumentQuery, MnV6};
 pub use endpoints::organization::OfficialQuery;
 pub use endpoints::reports::{TaxBookQuery, TaxiQuery, TransactionQuery};
 pub use error::Error;

@@ -9,6 +9,7 @@ fn session(enabled: bool, test: impl FnOnce(&mut dyn FnMut(Value) -> Value)) {
         .current_dir("tests")
         .env_remove("VID_EDS_KEY")
         .env("VID_EDS_ENABLE_VALIDATION", enabled.to_string())
+        .env("VID_EDS_ENABLE_DRAFTS", enabled.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -115,6 +116,45 @@ fn validation_requires_opt_in_and_confirmation() {
                 );
             } else {
                 assert_eq!(reply["error"]["message"], "Unknown tool");
+            }
+        });
+    }
+}
+
+#[test]
+fn draft_preview_is_local_and_creation_requires_opt_in_and_confirmation() {
+    for enabled in [false, true] {
+        session(enabled, |send| {
+            let tools = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+            let tools = tools["result"]["tools"].as_array().unwrap();
+            let create = tools.iter().find(|t| t["name"] == "create_mnv6_draft");
+            assert_eq!(create.is_some(), enabled);
+            if let Some(tool) = create {
+                assert_eq!(tool["annotations"]["readOnlyHint"], false);
+            }
+            let form = json!({"year":2026,"quarter":1,"email":"test@example.invalid","phone":"dummy","month_1":1.25,"month_2":0,"month_3":0});
+            let preview = send(
+                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"preview_mnv6_draft","arguments":form}}),
+            );
+            assert_eq!(preview["result"]["isError"], false);
+            assert!(!preview.to_string().contains("example.invalid"));
+            let id = &preview["result"]["structuredContent"]["preview_id"];
+            assert_eq!(id.is_string(), enabled);
+            for confirm in [false, true] {
+                let reply = send(
+                    json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_mnv6_draft","arguments":{"form":form,"preview_id":id,"confirm":confirm}}}),
+                );
+                if enabled {
+                    assert_eq!(reply["result"]["isError"], true);
+                    assert!(
+                        reply["result"]["content"][0]["text"]
+                            .as_str()
+                            .unwrap()
+                            .contains(if confirm { "VID_EDS_KEY" } else { "Confirm" })
+                    );
+                } else {
+                    assert_eq!(reply["error"]["message"], "Unknown tool");
+                }
             }
         });
     }

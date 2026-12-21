@@ -1,6 +1,6 @@
 use crate::eds::{
     Eds, Error,
-    client::Get,
+    client::EdsRequest,
     endpoints::{
         default_limit, deserialize_limit, deserialize_offset, next_offset, validate_date,
         validate_optional_text, validate_page, validate_period,
@@ -60,7 +60,7 @@ struct Obligation {
 }
 
 impl Eds {
-    fn budget_payment_request(&self, date: &str) -> Result<Get<'_>, Error> {
+    fn budget_payment_request(&self, date: &str) -> Result<EdsRequest<'_>, Error> {
         validate_date(date)?;
         self.authenticated("reports/budgetpaymentstatus")?
             .query(&[("datums", date)])

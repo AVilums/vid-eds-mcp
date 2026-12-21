@@ -134,6 +134,18 @@ const TOOLS: &[Tool<Eds>] = &[
         "List reported taxi trips for a period with fares, commissions and meter readings. Use next_offset with the same filters to continue."
     ),
     tool!(
+        Access::ReadOnly,
+        input: crate::eds::MnV6,
+        Eds::preview_mnv6_draft(input),
+        "Check original MNv6 microenterprise tax declaration inputs locally. Returns a redacted summary and, when creation is enabled, a single-use preview ID valid for 10 minutes. No VID call or tax calculation."
+    ),
+    tool!(
+        Access::Action(Eds::drafts_enabled),
+        input: inputs::CreateMnV6Draft,
+        handlers::create_mnv6_draft(input),
+        "Create an original MNv6 draft for the configured taxpayer after explicit approval of the preview and amounts. Never submits. Do not retry automatically. Check list_documents if uncertain."
+    ),
+    tool!(
         Access::Action(Eds::validation_enabled),
         input: inputs::ValidateDocument,
         handlers::validate_document(input),
