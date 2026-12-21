@@ -114,6 +114,7 @@ pub fn draft_schema(catalog: &Catalog, operation: &str) -> Result<Value, Error> 
                 || (code == "mnv6" && matches!(key, "R1" | "R2" | "R2Mais"))
         })
         .ok_or(Error::Swagger)?;
+    apply_period_rules(code, &mut schema)?;
     // Preserve the narrower original-declaration contract for MNv6.
     if code == "mnv6" {
         let root = &mut schema["definitions"][model.trim_start_matches("#/definitions/")];
@@ -131,6 +132,168 @@ pub fn draft_schema(catalog: &Catalog, operation: &str) -> Result<Value, Error> 
         root["properties"]["Epasts"]["pattern"] = json!(r"^[^@\s]+@[^@\s]+$");
     }
     Ok(schema)
+}
+
+// Reviewed VID period fields. Never infer a route from a version prefix.
+fn excise(code: &str) -> bool {
+    matches!(
+        code,
+        "andv3"
+            | "andv5"
+            | "anav6"
+            | "anecv3"
+            | "anecv4"
+            | "ankbv2"
+            | "ankbv3"
+            | "ankbv4"
+            | "annv3"
+            | "annv4"
+            | "annv5"
+            | "annv6"
+            | "antv2"
+            | "antv3"
+            | "antv4"
+    )
+}
+
+// VID marks internal period names as required without declaring them on the
+// wire. Only resolve known root-level names for reviewed versions. Never
+// synthesize dates or remove unresolved requirements from nested rows.
+fn apply_period_rules(code: &str, schema: &mut Value) -> Result<(), Error> {
+    let aliases: &[&str] = match code {
+        "ddzv3" | "ddzv4" | "ddzv5" | "inrv2" | "inrv3" | "zslv1" => &["TaksMenesis"],
+        "pvnv7" => &["TaksPeriodsNo", "TaksPeriodsLidz"],
+        _ if excise(code) => &["TaxationDateTo"],
+        _ => return Ok(()),
+    };
+    let model = schema["$ref"]
+        .as_str()
+        .and_then(|r| r.strip_prefix("#/definitions/"))
+        .ok_or(Error::Swagger)?
+        .to_owned();
+    let expected: Vec<_> = aliases
+        .iter()
+        .map(|name| json!(format!("{model}.{name}")))
+        .collect();
+    let Some(missing) = schema["x-unresolved-required"].as_array() else {
+        return Ok(());
+    };
+    if !expected.iter().all(|field| missing.contains(field)) {
+        return Ok(());
+    }
+    let root = &mut schema["definitions"][&model];
+    let resolved = if excise(code) {
+        excise_period(code, root)?
+    } else {
+        report_period(code, root)?
+    };
+    if !resolved {
+        return Ok(());
+    }
+    let unresolved = schema["x-unresolved-required"]
+        .as_array_mut()
+        .ok_or(Error::Swagger)?;
+    unresolved.retain(|field| !expected.contains(field));
+    if unresolved.is_empty() {
+        schema
+            .as_object_mut()
+            .ok_or(Error::Swagger)?
+            .remove("x-unresolved-required");
+    }
+    Ok(())
+}
+
+// Natural gas is monthly. The other reviewed excise forms use either
+// the reporting month or the transaction date depending on taxpayer status.
+fn excise_period(code: &str, root: &mut Value) -> Result<bool, Error> {
+    let dated = !matches!(code, "andv3" | "andv5");
+    let props = &root["properties"];
+    let required = root["required"].as_array().ok_or(Error::Swagger)?;
+    let has = |name: &str| required.iter().any(|k| k == name);
+    if !has("Gads")
+        || !has("Menesis")
+        || has("Datums") != dated
+        || props["Gads"]["type"] != "integer"
+        || props["Gads"].get("minimum").is_some()
+        || props["Gads"].get("maximum").is_some()
+        || props["Menesis"]["type"] != "integer"
+        || props["Menesis"]["minimum"] != 0
+        || props["Menesis"]["maximum"] != 12
+        || props.get("Datums").is_some() != dated
+        || dated
+            && (props["Datums"]["type"] != "string"
+                || props["Datums"].get("format").is_some()
+                || props["Datums"].get("pattern").is_some())
+    {
+        return Ok(false);
+    }
+    root["properties"]["Gads"]["minimum"] = json!(1000);
+    root["properties"]["Gads"]["maximum"] = json!(9999);
+    root["properties"]["Menesis"]["minimum"] = json!(1);
+    if dated {
+        root["required"]
+            .as_array_mut()
+            .ok_or(Error::Swagger)?
+            .retain(|k| !matches!(k.as_str(), Some("Gads" | "Menesis" | "Datums")));
+        root["properties"]["Datums"]["format"] = json!("calendar-date");
+        root["properties"]["Datums"]["pattern"] =
+            json!(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}(T00:00:00)?$");
+        root["oneOf"] = json!([
+            {"required":["Gads","Menesis"],"properties":{"Datums":false}},
+            {"required":["Datums"],"properties":{"Gads":false,"Menesis":false}}
+        ]);
+    }
+    Ok(true)
+}
+
+fn report_period(code: &str, root: &mut Value) -> Result<bool, Error> {
+    if !root["required"]
+        .as_array()
+        .is_some_and(|fields| fields.iter().any(|k| k == "ParskGads"))
+    {
+        return Ok(false);
+    }
+    let props = &mut root["properties"];
+    if props["ParskGads"]["type"] != "integer"
+        || props["ParskGads"].get("minimum").is_some()
+        || props["ParskGads"].get("maximum").is_some()
+    {
+        return Ok(false);
+    }
+    if code == "pvnv7" {
+        let month = &props["ParskMen"];
+        let quarter = &props["ParskCeturksnis"];
+        if month["type"] != "integer"
+            || month["minimum"] != 0
+            || month["maximum"] != 12
+            || quarter["type"] != "integer"
+            || quarter["minimum"] != 1
+            || quarter["maximum"] != 4
+            || root["required"]
+                .as_array()
+                .is_none_or(|r| r.iter().any(|k| k == "TaksPusgads"))
+        {
+            return Ok(false);
+        }
+        root["properties"]
+            .as_object_mut()
+            .ok_or(Error::Swagger)?
+            .remove("TaksPusgads");
+        root["properties"]["ParskMen"]["minimum"] = json!(1);
+        root["oneOf"] = json!([{"required":["ParskMen"]},{"required":["ParskCeturksnis"]}]);
+    } else {
+        if props["ParskMen"]["type"] != "string" || props["ParskMen"].get("pattern").is_some() {
+            return Ok(false);
+        }
+        props["ParskMen"]["pattern"] = json!("^(0[1-9]|1[0-2])$");
+        let required = root["required"].as_array_mut().ok_or(Error::Swagger)?;
+        if !required.iter().any(|k| k == "ParskMen") {
+            required.push(json!("ParskMen"))
+        }
+    }
+    root["properties"]["ParskGads"]["minimum"] = json!(1000);
+    root["properties"]["ParskGads"]["maximum"] = json!(9999);
+    Ok(true)
 }
 
 impl Eds {
@@ -178,11 +341,27 @@ impl Eds {
             "TaksGads",
             "ParskGads",
             "Ceturksnis",
+            "Menesis",
             "TaksMenesis",
+            "ParskMen",
+            "ParskCeturksnis",
         ] {
             if data[key].is_i64() {
                 summary[key] = data[key].clone()
             }
+        }
+        if draft_code(operation).is_some_and(excise)
+            && data["Datums"]
+                .as_str()
+                .is_some_and(crate::swagger::calendar_date)
+        {
+            summary["Datums"] = data["Datums"].clone();
+        }
+        if data["ParskMen"]
+            .as_str()
+            .is_some_and(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()))
+        {
+            summary["ParskMen"] = data["ParskMen"].clone();
         }
         Ok(
             json!({"operation":operation,"enabled":enabled,"preview_id":id,"summary":summary,

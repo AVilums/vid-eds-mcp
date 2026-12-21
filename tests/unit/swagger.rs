@@ -102,3 +102,187 @@ fn enabling_one_action_never_enables_another() {
         assert!(!eds.action_enabled("DELETE /api/doc/{id}"));
     }
 }
+
+fn period_schema(code: &str, required: Value, month: Value) -> Value {
+    let key = format!("POST /api/doc/{code}");
+    let name = format!("{code}.Model");
+    let op = json!({
+        "parameters":[{"in":"body","required":true,"schema":{"$ref":format!("#/definitions/{name}")}}],
+        "responses":{"201":{"schema":{"type":"integer"}}}
+    });
+    let model = json!({"type":"object","required":required,"properties":{
+        "ParskGads":{"type":"integer"},
+        "ParskMen":month,
+        "ParskCeturksnis":{"type":"integer","minimum":1,"maximum":4},
+        "TaksPusgads":{"type":"integer"}
+    }});
+    let catalog = Catalog {
+        operations: BTreeMap::from([(key.clone(), op)]),
+        definitions: json!({(name):model}),
+    };
+    forms::draft_schema(&catalog, &key).unwrap()
+}
+
+#[test]
+fn monthly_forms_require_the_two_digit_wire_code() {
+    for code in ["ddzv3", "ddzv4", "ddzv5", "inrv2", "inrv3", "zslv1"] {
+        let schema = period_schema(
+            code,
+            json!(["ParskGads", "TaksMenesis"]),
+            json!({"type":"string"}),
+        );
+        assert!(schema.get("x-unresolved-required").is_none());
+        for month in ["01", "07", "12"] {
+            validate(&schema, &json!({"ParskGads":2026,"ParskMen":month})).unwrap();
+        }
+        for bad in [json!("00"), json!("13"), json!("7"), json!(7), Value::Null] {
+            assert!(validate(&schema, &json!({"ParskGads":2026,"ParskMen":bad})).is_err());
+        }
+        assert!(validate(&schema, &json!({"ParskGads":2026,"TaksMenesis":"07"})).is_err());
+        assert!(validate(&schema, &json!({"ParskGads":26,"ParskMen":"07"})).is_err());
+    }
+}
+
+#[test]
+fn vat_period_is_month_or_quarter() {
+    let schema = period_schema(
+        "pvnv7",
+        json!(["ParskGads", "TaksPeriodsNo", "TaksPeriodsLidz"]),
+        json!({"type":"integer","minimum":0,"maximum":12}),
+    );
+    assert!(schema.get("x-unresolved-required").is_none());
+    for (field, max) in [("ParskMen", 12), ("ParskCeturksnis", 4)] {
+        for n in [0, 1, max, max + 1] {
+            assert_eq!(
+                validate(&schema, &json!({"ParskGads":2026,(field):n})).is_ok(),
+                n >= 1 && n <= max
+            );
+        }
+    }
+    for bad in [
+        json!({"ParskGads":2026}),
+        json!({"ParskGads":2026,"ParskMen":1,"ParskCeturksnis":1}),
+        json!({"ParskGads":2026,"ParskMen":"01"}),
+        json!({"ParskGads":2026,"ParskMen":1,"TaksPusgads":1}),
+    ] {
+        assert!(validate(&schema, &bad).is_err());
+    }
+}
+
+#[test]
+fn unexpected_versions_fields_and_types_stay_blocked() {
+    for (code, kind, missing) in [
+        ("ddzv5", "integer", "TaksMenesis"),
+        ("uinniv2", "string", "TaksMenesis"),
+        ("ddzv5", "string", "Other"),
+    ] {
+        let schema = period_schema(
+            code,
+            json!(["ParskGads", "TaksMenesis", "Other"]),
+            json!({"type":kind}),
+        );
+        assert!(
+            schema["x-unresolved-required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(format!("{code}.Model.{missing}")))
+        );
+    }
+    let schema = period_schema(
+        "pvnv7",
+        json!(["ParskGads", "TaksPeriodsNo"]),
+        json!({"type":"integer","minimum":0,"maximum":12}),
+    );
+    assert!(schema.get("x-unresolved-required").is_some());
+}
+
+fn excise_schema(code: &str, dated: bool, maximum: u8) -> Value {
+    let key = format!("POST /api/doc/{code}");
+    let name = format!("{code}.Model");
+    let op = json!({
+        "parameters":[{"in":"body","required":true,"schema":{"$ref":format!("#/definitions/{name}")}}],
+        "responses":{"201":{"schema":{"type":"integer"}}}
+    });
+    let mut model = json!({"type":"object","required":["TaxationDateTo","Gads","Menesis","Epasts"],"properties":{
+        "Gads":{"type":"integer"},
+        "Menesis":{"type":"integer","minimum":0,"maximum":maximum},
+        "Epasts":{"type":"string"}
+    }});
+    if dated {
+        model["required"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("Datums"));
+        model["properties"]["Datums"] = json!({"type":"string"});
+    }
+    let catalog = Catalog {
+        operations: BTreeMap::from([(key.clone(), op)]),
+        definitions: json!({(name):model}),
+    };
+    forms::draft_schema(&catalog, &key).unwrap()
+}
+
+#[test]
+fn excise_requires_a_complete_month_or_a_real_date() {
+    let schema = excise_schema("anav6", true, 12);
+    assert!(schema.get("x-unresolved-required").is_none());
+    let check = |mut period: Value| {
+        period["Epasts"] = json!("sample@example.invalid");
+        validate(&schema, &period)
+    };
+    for good in [
+        json!({"Gads":2024,"Menesis":12}),
+        json!({"Datums":"2024-02-29"}),
+        json!({"Datums":"2024-02-29T00:00:00"}),
+    ] {
+        assert!(
+            validate(&schema, &good).is_err(),
+            "unrelated required field"
+        );
+        check(good).unwrap();
+    }
+    for bad in [
+        json!({}),
+        json!({"Gads":2024}),
+        json!({"Menesis":2}),
+        json!({"Gads":2024,"Menesis":0}),
+        json!({"Gads":2024,"Menesis":13}),
+        json!({"Gads":24,"Menesis":2}),
+        json!({"Datums":"2023-02-29"}),
+        json!({"Datums":"2024-02-29T01:00:00"}),
+        json!({"Gads":2024,"Datums":"2024-02-29"}),
+        json!({"Menesis":2,"Datums":"2024-02-29"}),
+        json!({"Gads":2024,"Menesis":2,"Datums":"2024-02-29"}),
+        json!({"Gads":2024,"Menesis":2,"TaxationDateTo":"2024-02-29"}),
+    ] {
+        assert!(check(bad).is_err());
+    }
+}
+
+#[test]
+fn natural_gas_is_monthly_and_unknown_contracts_remain_blocked() {
+    for code in ["andv3", "andv5"] {
+        let schema = excise_schema(code, false, 12);
+        assert!(schema.get("x-unresolved-required").is_none());
+        validate(
+            &schema,
+            &json!({"Epasts":"test@example.invalid","Gads":2025,"Menesis":1}),
+        )
+        .unwrap();
+        assert!(
+            validate(
+                &schema,
+                &json!({"Epasts":"test@example.invalid","Datums":"2025-01-01"})
+            )
+            .is_err()
+        );
+    }
+    for schema in [
+        excise_schema("andv5", true, 12),
+        excise_schema("antv4", false, 12),
+        excise_schema("antv4", true, 13),
+        excise_schema("pvnav2", true, 12),
+    ] {
+        assert!(schema.get("x-unresolved-required").is_some());
+    }
+}

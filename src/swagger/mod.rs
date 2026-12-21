@@ -148,6 +148,7 @@ fn supported(field: &Value) -> Option<bool> {
     Some(true)
 }
 
+pub(crate) use schema::calendar_date;
 pub use schema::validate;
 #[cfg(test)]
 #[path = "../../tests/unit/swagger.rs"]

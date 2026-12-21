@@ -145,6 +145,7 @@ fn audit_snapshot() {
             let prop = &root["properties"][name];
             data[name] = match name {
                 "Epasts" => json!("test@example.invalid"),
+                "ParskMen" if prop["type"] == "string" => json!("07"),
                 "TransportRegNum" => json!("AB123"),
                 "VaditajaRegNum" => json!("TV-12345"),
                 _ => match prop["type"].as_str().unwrap() {
@@ -156,6 +157,18 @@ fn audit_snapshot() {
                     _ => panic!("unsupported synthetic input {op} {name}"),
                 },
             };
+        }
+        if root["properties"]["Datums"]["format"] == "calendar-date" {
+            data["Datums"] = json!("2024-02-29T00:00:00");
+            let dated = eds.preview_action(op, &data).unwrap();
+            assert_eq!(dated["enabled"], true, "{op}");
+            assert_eq!(dated["summary"]["Datums"], data["Datums"]);
+            data.as_object_mut().unwrap().remove("Datums");
+            data["Gads"] = json!(2024);
+            data["Menesis"] = json!(2);
+        }
+        if op.ends_with("/pvnv7") {
+            data["ParskCeturksnis"] = json!(2)
         }
         if op.ends_with("/asprv1") {
             data["PiegadesDokumentaNumurs"] = json!(1)
