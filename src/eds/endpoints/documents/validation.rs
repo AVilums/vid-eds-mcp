@@ -40,8 +40,8 @@ impl Eds {
             thread::sleep(Duration::from_millis(delay));
             match self.document_details(id) {
                 Ok(after) => {
-                    result.status_id = Some(after.document.status_id);
-                    result.status = Some(after.document.status.clone());
+                    result.status_id = Some(after.status_id);
+                    result.status = Some(after.status.clone());
                     if fresh_result(&before, &after) {
                         result.pending = false;
                         result.validation = after.validation;
@@ -61,9 +61,8 @@ impl Eds {
 // VID gives no job ID. Only report a change to ready (0) or erroneous (1)
 // or changed feedback in those states. Unchanged feedback may be stale.
 fn fresh_result(before: &DocumentDetails, after: &DocumentDetails) -> bool {
-    matches!(after.document.status_id, 0 | 1)
-        && (after.document.status_id != before.document.status_id
-            || after.validation != before.validation)
+    matches!(after.status_id, 0 | 1)
+        && (after.status_id != before.status_id || after.validation != before.validation)
 }
 
 #[cfg(test)]

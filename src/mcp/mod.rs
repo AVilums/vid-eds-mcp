@@ -1,6 +1,8 @@
+mod http;
 mod protocol;
 mod registry;
-mod transport;
+mod stdio;
 
+pub use http::{HttpConfig, serve_http, valid_authority};
 pub use registry::{Access, Registry, Tool, json_result};
-pub use transport::{HttpConfig, serve_http, serve_stdio, valid_authority};
+pub use stdio::serve_stdio;

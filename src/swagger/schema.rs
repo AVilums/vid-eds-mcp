@@ -119,6 +119,9 @@ impl Validator<'_> {
                 if rule["format"] == "calendar-date" && !calendar_date(s) {
                     return Err(error("expected a valid YYYY-MM-DD or YYYY-MM-DDT00:00:00"));
                 }
+                if rule["format"] == "date" && (s.len() != 10 || !calendar_date(s)) {
+                    return Err(error("expected YYYY-MM-DD"));
+                }
                 let len = s.chars().count() as u64;
                 if len < rule["minLength"].as_u64().unwrap_or(0)
                     || len > rule["maxLength"].as_u64().unwrap_or(u64::MAX)

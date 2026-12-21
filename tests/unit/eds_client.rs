@@ -262,3 +262,77 @@ fn discovery_retries_after_invalid_json_and_shares_success() {
     });
     server.join().unwrap();
 }
+
+#[test]
+fn native_read_round_trip_filters_personal_data_and_caches_spec() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (peer, _) = listener.accept().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut reader = BufReader::new(peer);
+        let spec=json!({"swagger":"2.0","paths":{
+          "/api/officials":{"get":{"parameters":[
+            {"name":"aktuals","in":"query","type":"boolean","required":false},
+            {"name":"vardsUzvards","in":"query","type":"string","required":false},
+            {"name":"atgrieztIerakstus","in":"query","type":"integer","required":false},
+            {"name":"izlaistIerakstus","in":"query","type":"integer","required":false}
+          ],"responses":{"200":{"schema":{"type":"array","items":{"$ref":"#/definitions/Officials.Official"}}}}}},
+          "/api/doc/mnv6/{id}":{"get":{"parameters":[{"name":"id","type":"integer","required":true,"in":"path"}]}}
+        },"definitions":{"Officials.Official":{"properties":{
+            "VardsUzvards":{"type":"string"},"AmataKods":{"type":"string"},"AmataNosaukums":{"type":"string"},
+            "DatumsNo":{"type":"string"},"PersonasKods":{"type":"string"}
+        }}}}).to_string();
+        for (route, body) in [
+            ("/api/help/docs/default", spec.as_str()),
+            (
+                "/api/officials?aktuals=false&atgrieztIerakstus=1&izlaistIerakstus=0&vardsUzvards=A%26B",
+                r#"[{"VardsUzvards":"Example","AmataKods":"01","AmataNosaukums":"Other","DatumsNo":"2024-01-01","PersonasKods":"private"}]"#,
+            ),
+            (
+                "/api/doc/mnv6/42",
+                r#"{"R1_1":1.20,"Rows":[{"Saturs":"private"}]}"#,
+            ),
+        ] {
+            let headers: Vec<_> = reader
+                .by_ref()
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|l| !l.is_empty())
+                .collect();
+            assert_eq!(headers[0], format!("GET {route} HTTP/1.1"));
+            assert_eq!(
+                headers.iter().any(|s| s == "authorization: Bearer dummy"),
+                !route.contains("/help/")
+            );
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let eds = Eds {
+        http: Client::loopback(tcp),
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            ..Settings::default()
+        })
+    };
+    let result = eds
+        .read(
+            "GET /api/officials",
+            json!({"vardsUzvards":"A&B","aktuals":false,"atgrieztIerakstus":1}),
+        )
+        .unwrap();
+    assert_eq!(result["next_offset"], 1);
+    assert_eq!(result["data"][0]["AmataKods"], "01");
+    assert!(!result.to_string().contains("private"));
+    let form = eds
+        .read("GET /api/doc/mnv6/{id}", json!({"id":42}))
+        .unwrap();
+    assert_eq!(form["R1_1"].to_string(), "1.20");
+    assert!(!form.to_string().contains("private"));
+    server.join().unwrap();
+}

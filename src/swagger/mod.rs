@@ -2,6 +2,7 @@
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+pub mod read;
 mod schema;
 
 pub struct Catalog {

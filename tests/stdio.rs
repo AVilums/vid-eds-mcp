@@ -58,14 +58,14 @@ fn universal_tools_and_read_policy() {
                 json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":args}}),
             )
         };
-        let schema = call("get_operation", json!({"operation":"GET /api/doc"}));
+        let schema = call("get_operation", json!({"operation":"local/content"}));
         assert_eq!(
-            schema["result"]["structuredContent"]["input_schema"]["properties"]["limit"]["maximum"],
-            100
+            schema["result"]["structuredContent"]["input_schema"]["properties"]["id"]["minimum"],
+            1
         );
         for (op, input, reason) in [
-            ("GET /api/doc/states", json!({}), "VID_EDS_KEY"),
-            ("GET /api/doc", json!({"limit":101}), "limit"),
+            ("local/content", json!({"id":0}), "positive"),
+            ("local/content", json!({"id":42}), "VID_EDS_KEY"),
             ("GET /api/doc/{id}/validate", json!({"id":1}), "approved"),
             ("GET /api/doc/{id}/submit", json!({"id":1}), "approved"),
             ("GET /api/doc/newv1/{id}", json!({"id":1}), "approved"),

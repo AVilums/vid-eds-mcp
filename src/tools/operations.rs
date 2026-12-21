@@ -1,8 +1,9 @@
-use super::{READS, json_result};
+use super::json_result;
 use crate::{
     eds::{
-        Eds, Error,
+        Attachment, Eds, Error,
         forms::{self, VALIDATE},
+        reads,
     },
     mcp::{Access, Tool},
 };
@@ -90,12 +91,29 @@ pub(super) const TOOLS: &[Tool<Eds>] = &[
     ),
 ];
 
-fn adapter(op: &str) -> Option<&'static Tool<Eds>> {
-    READS.iter().find(|t| t.name == op)
+const LOCAL: &[(&str, &str)] = &[
+    (
+        "local/content",
+        "Read document content by id with automatic version lookup and no file bytes.",
+    ),
+    (
+        "local/attachments",
+        "List attachments for a document id without file bytes.",
+    ),
+    (
+        "local/attachment",
+        "Retrieve a file as an embedded resource by id and attachment_id from local/attachments.",
+    ),
+];
+fn local(key: &str) -> Option<&'static str> {
+    LOCAL
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, description)| *description)
 }
 
 fn access(eds: &Eds, op: &str) -> (&'static str, bool) {
-    if adapter(op).is_some() || forms::content_code(op).is_some() {
+    if local(op).is_some() || reads::approved(op) {
         ("read", true)
     } else if op == VALIDATE || forms::draft_code(op).is_some() {
         ("action", eds.action_enabled(op))
@@ -116,15 +134,10 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         .operations
         .iter()
         .map(|(k, v)| (k.as_str(), v))
-        .chain(
-            READS
-                .iter()
-                .filter(|t| t.name.starts_with("local/"))
-                .map(|t| (t.name, &Value::Null)),
-        )
+        .chain(LOCAL.iter().map(|(key, _)| (*key, &Value::Null)))
     {
         let summary = op["summary"].as_str().unwrap_or_default();
-        let description = adapter(key).map(|t| t.description).unwrap_or_default();
+        let description = local(key).unwrap_or_default();
         if ![
             key,
             summary,
@@ -154,9 +167,13 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
     let key = &args.operation;
     let (kind, enabled) = access(eds, key);
     let mut result = json!({"operation":key,"access":kind,"enabled":enabled});
-    if let Some(t) = adapter(key) {
-        result["input_schema"] = json!((t.schema)());
-        result["description"] = json!(t.description);
+    if let Some(description) = local(key) {
+        result["input_schema"] = if key == "local/attachment" {
+            json!(schemars::schema_for!(GetAttachment))
+        } else {
+            json!(schemars::schema_for!(GetDocument))
+        };
+        result["description"] = json!(description);
     } else {
         let catalog = eds.catalog()?;
         let op = catalog
@@ -172,8 +189,10 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
                 result["unresolved_required"] = fields.clone();
             }
             result["input_schema"] = schema;
+        } else if kind == "read" {
+            result["input_schema"] = reads::schema(key, op)?;
         } else if kind != "unsupported" {
-            result["input_schema"] = json!(schemars::schema_for!(super::inputs::GetDocument));
+            result["input_schema"] = json!(schemars::schema_for!(GetDocument));
         }
     }
     json_result(result)
@@ -183,14 +202,23 @@ fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {
     if !args.input.is_object() {
         return Err(Error::InvalidInput("Expected an input object"));
     }
-    if let Some(t) = adapter(&args.operation) {
-        return (t.run)(eds, &args.input).map_err(Error::Schema);
+    match args.operation.as_str() {
+        "local/attachment" => {
+            let input = GetAttachment::deserialize(&args.input)
+                .map_err(|_| Error::InvalidInput("Expected id and attachment_id"))?;
+            resource_result(eds.get_document_attachment(input.id, &input.attachment_id)?)
+        }
+        key @ ("local/content" | "local/attachments") => {
+            let arg = GetDocument::deserialize(&args.input)
+                .map_err(|_| Error::InvalidInput("Expected document id"))?;
+            if key == "local/content" {
+                json_result(eds.get_document_content(arg.id)?)
+            } else {
+                json_result(eds.list_document_attachments(arg.id)?)
+            }
+        }
+        key => json_result(eds.read(key, args.input)?),
     }
-    let code = forms::content_code(&args.operation)
-        .ok_or(Error::InvalidInput("Not an approved read operation"))?;
-    let arg = super::inputs::GetDocument::deserialize(&args.input)
-        .map_err(|_| Error::InvalidInput("Expected document id"))?;
-    json_result(eds.versioned_content(code, arg.id)?)
 }
 
 fn preview_action(eds: &Eds, args: Call) -> Result<Value, Error> {
@@ -198,4 +226,37 @@ fn preview_action(eds: &Eds, args: Call) -> Result<Value, Error> {
 }
 fn execute_action(eds: &Eds, args: Confirm) -> Result<Value, Error> {
     json_result(eds.execute_action(&args.operation, &args.input, &args.preview_id, args.confirm)?)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GetDocument {
+    /// Document ID returned by GET /api/doc.
+    #[schemars(range(min = 1))]
+    id: i32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GetAttachment {
+    /// EDS document ID.
+    #[schemars(range(min = 1))]
+    id: i32,
+    /// ID returned by local/attachments for this document.
+    attachment_id: String,
+}
+
+fn resource_result(mut file: Attachment) -> Result<Value, Error> {
+    let blob = file.blob.take().ok_or(Error::InvalidResponse)?;
+    let mut result = super::json_result(&file)?;
+    let mut block = json!({"type": "resource", "resource": {
+        "uri": format!("eds:///attachments/{}", file.attachment_id),
+        "mimeType": "application/octet-stream"
+    }});
+    block["resource"]["blob"] = Value::String(blob);
+    result["content"]
+        .as_array_mut()
+        .ok_or(Error::InvalidResponse)?
+        .push(block);
+    Ok(result)
 }

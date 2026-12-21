@@ -18,9 +18,19 @@ Refresh your MCP client’s tool list after upgrading. The operation interface r
 | `preview_action` | `{"operation":"GET /api/doc/{id}/validate","input":{"id":42}}` |
 | `execute_action` | Requires the same operation and input, a single-use `preview_id` and explicit `confirm: true`. |
 
-Use `get_operation.input_schema` for the expected input. Read adapters retain English arguments. Use `local/content`, `local/attachments` and `local/attachment` for automatic version lookup and file handling. Version-specific reads use keys such as `GET /api/doc/mnv6/{id}`.
+Use `get_operation.input_schema` for the expected input. Reads now use VID parameter and response names. For example, call `execute_read` with
 
-The server fetches public Swagger 2 documentation from VID without credentials on demand and caches it until restart. A failed fetch can be retried. Known reads can run independently. Newly discovered routes have no automatic execution rights.
+```json
+{"operation":"GET /api/doc","input":{"periodsNo":"2025-01-01","periodsLidz":"2025-01-31","izlaistIerakstus":0,"atgrieztIerakstus":10}}
+```
+
+For paged reads, copy a non-null `next_offset` into `izlaistIerakstus`. Set `atgrieztIerakstus` to 1–100 (default 10, or 25 for positions). Positions support local substring search via `query`. Officials default to `aktuals: true`. The `limit` argument still applies to `list_operations`.
+
+Top-level arrays appear under `data`. Objects retain their VID keys directly. Lists, reports and document metadata expose only reviewed fields. Version-specific reads return the declaration object with file payloads removed.
+
+Use `local/content`, `local/attachments` and `local/attachment` for automatic version lookup and file handling. Version-specific reads use keys such as `GET /api/doc/mnv6/{id}`.
+
+The server fetches public Swagger 2 documentation from VID without credentials on demand and caches it until restart. A failed fetch can be retried. Ordinary reads require this fetch to succeed. The three local helpers and CLI `status` can run without Swagger. Newly discovered routes have no automatic execution rights.
 
 ## Drafts and validation
 
