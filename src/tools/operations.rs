@@ -1,10 +1,6 @@
 use super::json_result;
 use crate::{
-    eds::{
-        Attachment, Eds, Error,
-        forms::{self, VALIDATE},
-        reads,
-    },
+    eds::{Attachment, Eds, Error, actions, forms, reads},
     mcp::{Access, Tool},
 };
 use schemars::JsonSchema;
@@ -81,13 +77,13 @@ pub(super) const TOOLS: &[Tool<Eds>] = &[
         Access::ReadOnly,
         preview_action,
         Call,
-        "Check an original draft or document validation request without sending it to VID. Review the full input with the user. Enabled actions return a single-use preview_id valid for 10 minutes."
+        "Preview a draft, validation, submission or deletion. Submission and deletion read current VID metadata and content. Review the document and warnings with the user. Enabled actions return a single-use preview_id valid for 10 minutes."
     ),
     operation!(
         Access::Action(Eds::actions_enabled),
         execute_action,
         Confirm,
-        "Only after explicit user approval, execute the exact previewed operation and input once. Never retry automatically. Check GET /api/doc for uncertain creation outcomes."
+        "Only after explicit user approval, execute the exact previewed operation and input once. Never retry automatically. Check VID before further action if the outcome is uncertain."
     ),
 ];
 
@@ -115,7 +111,7 @@ fn local(key: &str) -> Option<&'static str> {
 fn access(eds: &Eds, op: &str) -> (&'static str, bool) {
     if local(op).is_some() || reads::approved(op) {
         ("read", true)
-    } else if op == VALIDATE || forms::draft_code(op).is_some() {
+    } else if actions::document_action(op) || forms::draft_code(op).is_some() {
         ("action", eds.action_enabled(op))
     } else {
         ("unsupported", false)

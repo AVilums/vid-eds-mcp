@@ -1,6 +1,6 @@
 mod attachments;
 mod drafts;
-pub use drafts::Previews;
+mod lifecycle;
 mod validation;
 
 pub use attachments::Attachment;

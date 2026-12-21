@@ -7,7 +7,7 @@ use ring::digest::{Context, SHA256};
 use serde::Serialize;
 use serde_json::Value;
 
-const FORM_LIMIT: usize = 8 * 1024 * 1024;
+pub(super) const FORM_LIMIT: usize = 8 * 1024 * 1024;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Serialize)]

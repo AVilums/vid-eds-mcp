@@ -4,7 +4,6 @@ use crate::{
     swagger::Catalog,
 };
 use serde_json::{Value, json};
-pub const VALIDATE: &str = "GET /api/doc/{id}/validate";
 
 // Reviewed route segments. Discovery alone must never expand write access.
 const FORMS: &[&str] = &[
@@ -137,7 +136,7 @@ pub fn draft_schema(catalog: &Catalog, operation: &str) -> Result<Value, Error> 
 }
 
 // Reviewed VID period fields. Never infer a route from a version prefix.
-fn excise(code: &str) -> bool {
+pub(super) fn excise(code: &str) -> bool {
     matches!(
         code,
         "andv3"
@@ -315,23 +314,7 @@ fn report_period(code: &str, root: &mut Value) -> Result<bool, Error> {
 }
 
 impl Eds {
-    pub fn actions_enabled(&self) -> bool {
-        self.validation_enabled() || self.drafts_enabled()
-    }
-
-    pub fn action_enabled(&self, op: &str) -> bool {
-        if op == VALIDATE {
-            self.validation_enabled()
-        } else {
-            draft_code(op).is_some() && self.drafts_enabled()
-        }
-    }
-
-    fn check_action(&self, op: &str, data: &Value) -> Result<Vec<String>, Error> {
-        if op == VALIDATE {
-            validation_id(data)?;
-            return Ok(Vec::new());
-        }
+    pub(super) fn check_draft(&self, op: &str, data: &Value) -> Result<Vec<String>, Error> {
         let code = draft_code(op).ok_or(Error::InvalidInput("Unsupported action"))?;
         let schema = draft_schema(self.catalog()?.as_ref(), op)?;
         if data.as_object().is_none_or(|m| m.is_empty()) {
@@ -346,87 +329,4 @@ impl Eds {
             .filter_map(|s| s.as_str().map(str::to_owned))
             .collect())
     }
-
-    pub fn preview_action(&self, operation: &str, data: &Value) -> Result<Value, Error> {
-        let unresolved = self.check_action(operation, data)?;
-        let enabled = unresolved.is_empty() && self.action_enabled(operation);
-        let id = enabled
-            .then(|| self.previews.issue(&binding(operation, data)))
-            .transpose()?;
-        let mut summary = json!({});
-        for key in [
-            "id",
-            "Gads",
-            "TaksGads",
-            "ParskGads",
-            "Ceturksnis",
-            "Menesis",
-            "TaksMenesis",
-            "ParskMen",
-            "ParskCeturksnis",
-        ] {
-            if data[key].is_i64() {
-                summary[key] = data[key].clone()
-            }
-        }
-        if draft_code(operation).is_some_and(excise)
-            && data["Datums"]
-                .as_str()
-                .is_some_and(crate::swagger::calendar_date)
-        {
-            summary["Datums"] = data["Datums"].clone();
-        }
-        if data["ParskMen"]
-            .as_str()
-            .is_some_and(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()))
-        {
-            summary["ParskMen"] = data["ParskMen"].clone();
-        }
-        Ok(
-            json!({"operation":operation,"enabled":enabled,"preview_id":id,"summary":summary,
-            "unresolved_required":unresolved,"field_count":data.as_object().map(|m|m.len()),"expires_in_seconds":600}),
-        )
-    }
-
-    pub fn execute_action(
-        &self,
-        operation: &str,
-        data: &Value,
-        id: &str,
-        confirm: bool,
-    ) -> Result<Value, Error> {
-        if !confirm {
-            return Err(Error::InvalidInput(
-                "Confirm the reviewed action before proceeding",
-            ));
-        }
-        if !self.action_enabled(operation) {
-            return Err(Error::InvalidInput("Action disabled or unsupported"));
-        }
-        if !self.check_action(operation, data)?.is_empty() {
-            return Err(Error::InvalidInput(
-                "Missing required field definitions in VID Swagger. Creation blocked",
-            ));
-        }
-        self.previews.consume(id, &binding(operation, data))?;
-        if operation == VALIDATE {
-            return serde_json::to_value(self.validate_document(validation_id(data)?)?)
-                .map_err(|_| Error::InvalidResponse);
-        }
-        let code = draft_code(operation).ok_or(Error::InvalidInput("Unsupported draft"))?;
-        self.create_draft(code, &data.to_string())
-            .map(|draft| json!({"operation":operation,"id":draft.id}))
-    }
-}
-
-fn binding(operation: &str, data: &Value) -> String {
-    format!("{operation}\n{data}")
-}
-
-fn validation_id(data: &Value) -> Result<i32, Error> {
-    data["id"]
-        .as_i64()
-        .and_then(|n| i32::try_from(n).ok())
-        .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
-        .ok_or(Error::InvalidInput("Expected only a positive document id"))
 }

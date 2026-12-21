@@ -32,13 +32,26 @@ Use `local/content`, `local/attachments` and `local/attachment` for automatic ve
 
 The server fetches public Swagger 2 documentation from VID without credentials on demand and caches it until restart. A failed fetch can be retried. Ordinary reads require this fetch to succeed. The three local helpers and CLI `status` can run without Swagger. Newly discovered routes have no automatic execution rights.
 
-## Drafts and validation
+## Document actions
 
 Actions are disabled by default. Restart after changing flags. **The existing draft flag now covers multiple forms.** Review this setting before upgrading.
 
 - `VID_EDS_ENABLE_DRAFTS=true` permits original draft creation on approved routes that pass schema checks. Use VID property names. For example, preview `POST /api/doc/mnv6` with `{"Gads":2026,"Ceturksnis":1,"Epasts":"test@example.invalid","Talrunis":"00000000","R1_1":100,"R1_2":200,"R1_3":300}` as synthetic input.
 - `VID_EDS_ENABLE_VALIDATION=true` permits starting validation of a document. VID uses GET for this action.
-- Either flag exposes `execute_action`. Each permission is checked independently. Submission, deletion and authentication lifecycle operations are unavailable.
+- `VID_EDS_ENABLE_SUBMISSION=true` permits `GET /api/doc/{id}/submit` when VID reports `VarIesniegt: true`.
+- `VID_EDS_ENABLE_DELETION=true` permits `DELETE /api/doc/{id}` when VID reports `VarDzest: true`.
+
+Any flag exposes `execute_action`. Each permission is checked independently. Authentication lifecycle operations remain unavailable.
+
+### Submission and deletion
+
+For example, call `preview_action` with `{"operation":"GET /api/doc/{id}/submit","input":{"id":42}}`. Enabled previews read current details and the versioned form from VID. Review the taxpayer context, full document, attachments, period and warnings with the user. The preview summary contains metadata and may include sensitive validation messages.
+
+After explicit approval, pass the same operation and input to `execute_action` with the returned `preview_id` and `confirm: true`. The server consumes the preview before rechecking eligibility and comparing the metadata and form, including attachment data returned by VID. Unsupported versions and forms larger than 8 MiB block execution. VID offers no atomic check against concurrent edits. Avoid editing during confirmation.
+
+Submission HTTP 202 starts processing. The server checks details up to three times. A new `Iesniegts` timestamp clears `pending`. Check the status in VID for the filing outcome. Only HTTP 204 confirms deletion. A 403 can mean missing access or a missing document. If an outcome is unknown, check VID before taking further action.
+
+### Draft review
 
 Review the full input, amounts and taxpayer context before confirming. The preview is redacted. A successful local check cannot establish tax correctness or VID acceptance. Missing required property definitions appear in `unresolved_required` and prevent execution. One-use IDs expire after ten minutes, restart or eviction from the 64-entry cache. Never automatically repeat an action. If creation is uncertain, check `GET /api/doc` first.
 

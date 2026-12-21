@@ -6,6 +6,7 @@ pub enum Error {
     DraftUnknown,
     DraftConflict,
     ValidationUnknown,
+    LifecycleUnknown,
     MissingKey,
     Request,
     Status(u16),
@@ -21,6 +22,7 @@ impl std::fmt::Display for Error {
             Self::InvalidInput(message) => f.write_str(message),
             Self::DraftUnknown => f.write_str("Draft creation outcome unknown. Check execute_read GET /api/doc before creating another draft. Do not retry automatically"),
             Self::DraftConflict => f.write_str("EDS returned HTTP 409. Check execute_read GET /api/doc for an existing document for this period. Do not retry automatically"),
+            Self::LifecycleUnknown => f.write_str("Document action outcome unknown. Check VID before further action. Never retry automatically. HTTP 403 cannot confirm deletion"),
             Self::ValidationUnknown => f.write_str(
                 "Validation outcome unknown. Check execute_read GET /api/doc/{id} before requesting validation again",
             ),

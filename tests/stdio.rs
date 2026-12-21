@@ -8,6 +8,8 @@ fn session(enabled: bool, test: impl FnOnce(&mut dyn FnMut(Value) -> Value)) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_vid-eds-mcp"))
         .current_dir("tests")
         .env_remove("VID_EDS_KEY")
+        .env("VID_EDS_ENABLE_SUBMISSION", "false")
+        .env("VID_EDS_ENABLE_DELETION", "false")
         .env("VID_EDS_ENABLE_VALIDATION", enabled.to_string())
         .env("VID_EDS_ENABLE_DRAFTS", enabled.to_string())
         .stdin(Stdio::piped())
@@ -67,6 +69,7 @@ fn universal_tools_and_read_policy() {
             ("local/content", json!({"id":0}), "positive"),
             ("local/content", json!({"id":42}), "VID_EDS_KEY"),
             ("GET /api/doc/{id}/validate", json!({"id":1}), "approved"),
+            ("DELETE /api/doc/{id}", json!({"id":1}), "approved"),
             ("GET /api/doc/{id}/submit", json!({"id":1}), "approved"),
             ("GET /api/doc/newv1/{id}", json!({"id":1}), "approved"),
             ("POST /api/doc/mnv6", json!({}), "approved"),
@@ -97,6 +100,17 @@ fn single_use_confirmation_and_independent_action_policy() {
                 json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":args}}),
             )
         };
+        for action in ["GET /api/doc/{id}/submit", "DELETE /api/doc/{id}"] {
+            let args = json!({"operation":action,"input":{"id":42}});
+            let preview = call("preview_action", args);
+            assert_eq!(preview["result"]["structuredContent"]["enabled"], false);
+            assert!(preview["result"]["structuredContent"]["preview_id"].is_null());
+            let denied = call(
+                "execute_action",
+                json!({"operation":action,"input":{"id":42},"preview_id":"fake","confirm":true}),
+            );
+            assert_eq!(denied["result"]["isError"], true);
+        }
         let preview = call("preview_action", json!({"operation":op,"input":{"id":42}}));
         let token = &preview["result"]["structuredContent"]["preview_id"];
         assert!(token.is_string());

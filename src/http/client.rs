@@ -34,6 +34,11 @@ pub struct Client {
     idle: Mutex<Vec<(Instant, BufReader<Conn>)>>,
 }
 
+pub enum Method<'a> {
+    Get,
+    Delete,
+    Post(&'a str),
+}
 impl Client {
     pub fn new(host: &'static str) -> Self {
         let roots = RootCertStore {
@@ -54,13 +59,17 @@ impl Client {
         }
     }
 
-    fn request(&self, path: &str, bearer: Option<&str>, json: Option<&str>) -> io::Result<String> {
+    fn request(&self, path: &str, bearer: Option<&str>, method: Method<'_>) -> io::Result<String> {
         if !path.starts_with('/') || !path.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let method = if json.is_some() { "POST" } else { "GET" };
+        let verb = match method {
+            Method::Get => "GET",
+            Method::Delete => "DELETE",
+            Method::Post(_) => "POST",
+        };
         let mut request = format!(
-            "{method} {path} HTTP/1.1\r\nhost: {}\r\nuser-agent: {}/{}\r\naccept: application/json\r\n",
+            "{verb} {path} HTTP/1.1\r\nhost: {}\r\nuser-agent: {}/{}\r\naccept: application/json\r\n",
             self.host,
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION")
@@ -71,7 +80,7 @@ impl Client {
             }
             write!(request, "authorization: Bearer {key}\r\n").unwrap();
         }
-        if let Some(body) = json {
+        if let Method::Post(body) = method {
             write!(
                 request,
                 "content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
@@ -89,10 +98,10 @@ impl Client {
         &self,
         path: &str,
         bearer: Option<&str>,
-        json: Option<&str>,
+        method: Method<'_>,
         limit: usize,
     ) -> io::Result<Reply> {
-        let request = self.request(path, bearer, json)?;
+        let request = self.request(path, bearer, method)?;
         let until = Instant::now() + Duration::from_secs(20);
         let mut conn = match self.take_idle() {
             Some(conn) => conn,

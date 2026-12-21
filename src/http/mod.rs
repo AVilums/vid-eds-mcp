@@ -4,7 +4,7 @@
 mod client;
 mod server;
 
-pub use client::{Client, Reply};
+pub use client::{Client, Method, Reply};
 pub use server::{Request, Response, serve};
 
 use rustls::ClientConnection;

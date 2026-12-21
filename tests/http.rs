@@ -12,6 +12,8 @@ fn command() -> Command {
     cmd.current_dir("tests")
         .arg("serve")
         .env("VID_EDS_KEY", "dummy")
+        .env("VID_EDS_ENABLE_SUBMISSION", "true")
+        .env("VID_EDS_ENABLE_DELETION", "true")
         .env("VID_EDS_ENABLE_VALIDATION", "true")
         .env("VID_EDS_BIND", "127.0.0.1:0")
         .env_remove("VID_EDS_ACCESS_KEY")
@@ -92,6 +94,26 @@ fn authenticated_mcp_over_http() {
         .starts_with("HTTP/1.1 202")
     );
     let preview = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"preview_action","arguments":{"operation":"GET /api/doc/{id}/validate","input":{"id":42}}}}"#;
+    for op in ["GET /api/doc/{id}/submit", "DELETE /api/doc/{id}"] {
+        let body = preview.replace("GET /api/doc/{id}/validate", op);
+        let reply = send(
+            addr,
+            ACCESS,
+            "",
+            &body.replace("preview_action", "execute_read"),
+        );
+        assert!(reply.contains("approved read"));
+        let reply = send(
+            addr,
+            ACCESS,
+            "",
+            &body.replace("preview_action", "execute_action").replace(
+                r#""input":"#,
+                r#""preview_id":"invalid","confirm":true,"input":"#,
+            ),
+        );
+        assert!(reply.contains("Preview expired"));
+    }
     let reply = send(addr, ACCESS, "", preview);
     assert!(!reply.contains("example.invalid"));
     let preview: serde_json::Value =

@@ -1,9 +1,9 @@
 use super::Error;
-use super::endpoints::documents::Previews;
+use super::previews::Previews;
 use crate::swagger::Catalog;
 use crate::{
     config::Settings,
-    http::{Client, Reply},
+    http::{Client, Method, Reply},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::io;
@@ -16,7 +16,7 @@ pub struct Eds {
     catalog: Mutex<Option<Arc<Catalog>>>,
     pub(super) previews: Previews,
     http: Client,
-    settings: Settings,
+    pub(super) settings: Settings,
 }
 
 impl Eds {
@@ -78,17 +78,20 @@ impl EdsRequest<'_> {
     }
 
     pub(super) fn send(self, limit: usize) -> Result<Reply, Error> {
-        self.exchange(None, limit)
+        self.exchange(Method::Get, limit)
     }
 
     pub(super) fn post_json(self, body: &str, limit: usize) -> Result<Reply, Error> {
-        self.exchange(Some(body), limit)
+        self.exchange(Method::Post(body), limit)
     }
 
-    fn exchange(self, json: Option<&str>, limit: usize) -> Result<Reply, Error> {
+    pub(super) fn delete(self) -> Result<Reply, Error> {
+        self.exchange(Method::Delete, 64 * 1024)
+    }
+    fn exchange(self, method: Method<'_>, limit: usize) -> Result<Reply, Error> {
         let reply = self
             .http
-            .send(&self.path, Some(self.key), json, limit)
+            .send(&self.path, Some(self.key), method, limit)
             .map_err(|e| match e.kind() {
                 io::ErrorKind::FileTooLarge => Error::TooLarge,
                 _ => Error::Request,
@@ -108,7 +111,7 @@ impl Eds {
         }
         let reply = self
             .http
-            .send("/api/help/docs/default", None, None, 4 * 1024 * 1024)
+            .send("/api/help/docs/default", None, Method::Get, 4 * 1024 * 1024)
             .map_err(|_| Error::Swagger)?;
         if reply.status != 200 {
             return Err(Error::Swagger);

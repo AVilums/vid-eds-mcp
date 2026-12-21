@@ -96,7 +96,7 @@ fn enabling_one_action_never_enables_another() {
             ..Settings::default()
         });
         assert_eq!(eds.action_enabled("POST /api/doc/mnv6"), drafts);
-        assert_eq!(eds.action_enabled(forms::VALIDATE), !drafts);
+        assert_eq!(eds.action_enabled(crate::eds::actions::VALIDATE), !drafts);
         assert!(!eds.action_enabled("GET /api/doc/{id}/submit"));
         assert!(!eds.action_enabled("POST /api/doc/newv1"));
         assert!(!eds.action_enabled("DELETE /api/doc/{id}"));

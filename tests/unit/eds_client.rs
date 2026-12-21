@@ -123,8 +123,32 @@ fn audit_snapshot() {
     let catalog = Arc::new(Catalog::parse(&spec).unwrap());
     let eds = Eds::new(Settings {
         drafts_enabled: true,
+        validation_enabled: true,
+        submission_enabled: true,
+        deletion_enabled: true,
         ..Settings::default()
     });
+    let missing: Vec<_> = catalog
+        .operations
+        .keys()
+        .filter(|key| !crate::eds::reads::approved(key) && !eds.action_enabled(key))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(catalog.operations.len(), 165);
+    assert_eq!(
+        missing,
+        [
+            "DELETE /api/auth",
+            "POST /api/auth",
+            "POST /api/auth/refresh"
+        ]
+    );
+    for (key, status) in [(SUBMIT, "202"), (DELETE, "204")] {
+        let op = &catalog.operations[key];
+        assert!(op["responses"][status].is_object());
+        let schema = crate::eds::reads::schema(key, op).unwrap();
+        crate::swagger::validate(&schema, &json!({"id":42})).unwrap();
+    }
     *eds.catalog.lock().unwrap() = Some(catalog.clone());
     let mut total = 0;
     let mut blocked = Vec::new();
@@ -335,4 +359,157 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
     assert_eq!(form["R1_1"].to_string(), "1.20");
     assert!(!form.to_string().contains("private"));
     server.join().unwrap();
+}
+
+use crate::eds::actions::{DELETE, SUBMIT};
+
+fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
+    let doc = json!({"Id":42,"DokumentaVeids":"MN","DokumentaVersija":"MNv6","Izveidots":"2026-01-01","StatussId":0,"Statuss":"ready","IrBridinajumi":true,"VarIesniegt":true,"VarDzest":true});
+    let props:serde_json::Map<_,_>=doc.as_object().unwrap().iter().map(|(k,v)|(k.clone(),json!({"type":if v.is_string(){"string"}else if v.is_boolean(){"boolean"}else{"integer"}}))).chain([("Iesniegts".into(),json!({"type":"string"}))]).collect();
+    let params =
+        json!([{"name":"id","in":"path","type":"integer","format":"int32","required":true}]);
+    let spec = json!({"swagger":"2.0","paths":{
+        "/api/doc/{id}":{"get":{"parameters":params,"responses":{"200":{"schema":{"$ref":"#/definitions/Documents.Dokuments"}}}},"delete":{"parameters":params,"responses":{"204":{}}}},
+        "/api/doc/{id}/submit":{"get":{"parameters":params,"responses":{"202":{}}}},
+        "/api/doc/mnv6/{id}":{"get":{}}
+    },"definitions":{"Documents.Dokuments":{"properties":props}}});
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (peer, _) = listener.accept().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let eds = Eds {
+        http: Client::loopback(tcp),
+        catalog: Mutex::new(Some(Arc::new(
+            Catalog::parse(spec.to_string().as_bytes()).unwrap(),
+        ))),
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            submission_enabled: op == SUBMIT,
+            deletion_enabled: op == DELETE,
+            ..Settings::default()
+        })
+    };
+    let details = "GET /api/doc/42";
+    let content = "GET /api/doc/mnv6/42";
+    let form = json!({"Saturs":"private","Summa":1});
+    let mut second = doc.clone();
+    if scenario == "revoked" {
+        second["VarDzest"] = json!(false)
+    }
+    let mut script = vec![
+        (details, 200, doc.to_string()),
+        (content, 200, form.to_string()),
+        (details, 200, second.to_string()),
+    ];
+    if scenario != "revoked" {
+        let mut current = form.clone();
+        if scenario == "changed" {
+            current["Saturs"] = json!("edited")
+        }
+        script.push((content, 200, current.to_string()));
+        if scenario != "changed" {
+            let path = if op == SUBMIT {
+                "GET /api/doc/42/submit"
+            } else {
+                "DELETE /api/doc/42"
+            };
+            let code = match scenario {
+                "denied" => 403,
+                "lost" => 0,
+                "timeout" => 408,
+                _ if op == SUBMIT => 202,
+                _ => 204,
+            };
+            script.push((path, code, String::new()));
+            if code == 202 {
+                second["Iesniegts"] = json!("2026-01-02");
+                script.push(if scenario == "unavailable" {
+                    (details, 403, String::new())
+                } else {
+                    (details, 200, second.to_string())
+                });
+            }
+        }
+    }
+    let server = std::thread::spawn(move || {
+        let mut reader = BufReader::new(peer);
+        for (path, status, body) in script {
+            let headers: Vec<_> = reader
+                .by_ref()
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|l| !l.is_empty())
+                .collect();
+            assert_eq!(headers[0], format!("{path} HTTP/1.1"));
+            assert!(headers.iter().any(|h| h == "authorization: Bearer dummy"));
+            if status == 0 {
+                return;
+            }
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let args = json!({"id":42});
+    let other = if op == DELETE { SUBMIT } else { DELETE };
+    assert_eq!(eds.preview_action(other, &args).unwrap()["enabled"], false);
+    let preview = eds.preview_action(op, &args).unwrap();
+    assert_eq!(preview["summary"]["IrBridinajumi"], true);
+    assert!(!preview.to_string().contains("private"));
+    let token = preview["preview_id"].as_str().unwrap();
+    assert!(eds.execute_action(op, &args, token, false).is_err());
+    let result = eds.execute_action(op, &args, token, true);
+    assert!(
+        eds.execute_action(op, &args, token, true)
+            .unwrap_err()
+            .to_string()
+            .contains("used")
+    );
+    server.join().unwrap();
+    result
+}
+
+#[test]
+fn submission_acknowledgement_and_follow_up() {
+    assert_eq!(lifecycle(SUBMIT, "ok").unwrap()["pending"], false);
+    let pending = lifecycle(SUBMIT, "unavailable").unwrap();
+    assert_eq!(pending["request_accepted"], true);
+    assert_eq!(pending["pending"], true);
+    assert!(pending["follow_up_error"].is_string());
+}
+#[test]
+fn deletion_requires_explicit_success() {
+    assert_eq!(lifecycle(DELETE, "ok").unwrap()["deleted"], true);
+    assert!(matches!(
+        lifecycle(DELETE, "denied"),
+        Err(Error::Status(403))
+    ));
+    assert!(matches!(
+        lifecycle(SUBMIT, "timeout"),
+        Err(Error::LifecycleUnknown)
+    ));
+    for op in [DELETE, SUBMIT] {
+        assert!(matches!(
+            lifecycle(op, "lost"),
+            Err(Error::LifecycleUnknown)
+        ))
+    }
+}
+#[test]
+fn stale_reviews_are_consumed_without_sending() {
+    assert!(
+        lifecycle(DELETE, "revoked")
+            .unwrap_err()
+            .to_string()
+            .contains("eligible")
+    );
+    assert!(
+        lifecycle(SUBMIT, "changed")
+            .unwrap_err()
+            .to_string()
+            .contains("changed")
+    );
 }
