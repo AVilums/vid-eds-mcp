@@ -1,4 +1,4 @@
-use crate::eds::{Eds, Error};
+use super::{Eds, Error};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -139,5 +139,5 @@ fn collect(value: Value, files: &mut Vec<Attachment>) -> Result<(), Error> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/documents/attachments.rs"]
+#[path = "../../tests/unit/documents/attachments.rs"]
 mod tests;

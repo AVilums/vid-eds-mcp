@@ -15,7 +15,7 @@ fn review_is_bound_to_body_single_use_and_expires() {
 fn consuming_an_approval_preserves_eviction_order() {
     let reviews = Previews::default();
     let issue = || reviews.issue("body", None).unwrap();
-    let ids: Vec<_> = (0..CAPACITY).map(|_| issue()).collect();
+    let ids: Vec<_> = (0..PREVIEW_CAPACITY).map(|_| issue()).collect();
     reviews.consume(&ids[0], "body").unwrap();
     issue();
     issue();

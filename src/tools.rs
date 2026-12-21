@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    eds::{Attachment, Eds, Error, Route, forms, reads},
+    eds::{Attachment, Eds, Error, Route, queries, routes},
     mcp::{self, Access, Registry, Tool},
 };
 use schemars::JsonSchema;
@@ -164,7 +164,7 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         if enabled && let Route::Draft(draft) = route {
             enabled = eds.draft_schema(draft, &catalog).is_ok();
         } else if let Route::Content(code) = route {
-            enabled = forms::content_contract(code, op, &catalog);
+            enabled = routes::content_contract(code, op, &catalog);
         }
         items.push(json!({
             "operation": key,
@@ -205,17 +205,17 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
         if let Route::Draft(draft) = route {
             let schema = eds.draft_schema(draft, &catalog)?;
             if let Some(fields) = schema.get("x-unresolved-required") {
-                result["warning"] = json!(forms::WARNING);
+                result["warning"] = json!(routes::UNRESOLVED_WARNING);
                 result["unresolved_required"] = fields.clone();
             }
             result["input_schema"] = schema.clone();
         } else if route.is_read() {
             if let Route::Content(code) = route
-                && !forms::content_contract(code, op, &catalog)
+                && !routes::content_contract(code, op, &catalog)
             {
                 return Err(Error::Swagger);
             }
-            result["input_schema"] = reads::schema(key, op)?;
+            result["input_schema"] = queries::schema(key, op)?;
         } else if route != Route::Unsupported {
             result["input_schema"] = json!(schemars::schema_for!(GetDocument));
         }

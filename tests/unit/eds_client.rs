@@ -1,5 +1,7 @@
 use super::*;
+use crate::config::Settings;
 use serde_json::{Value, json};
+use std::sync::Mutex;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -170,7 +172,7 @@ fn audit_snapshot() {
     for (key, status) in [(SUBMIT, "202"), (DELETE, "204")] {
         let op = &catalog.operations[key];
         assert!(op["responses"][status].is_object());
-        let schema = crate::eds::reads::schema(key, op).unwrap();
+        let schema = crate::eds::queries::schema(key, op).unwrap();
         crate::swagger::validate(&schema, &json!({"id":42})).unwrap();
     }
     *eds.catalog.lock().unwrap() = Some(catalog.clone());
@@ -181,7 +183,7 @@ fn audit_snapshot() {
         .keys()
         .filter(|op| op.starts_with("POST /api/doc/"))
     {
-        let schema = crate::eds::forms::draft_schema(&catalog, op)
+        let schema = crate::eds::routes::draft_schema(&catalog, op)
             .unwrap_or_else(|_| panic!("unsupported schema {op}"));
         let root = &schema["definitions"][schema["$ref"]
             .as_str()
@@ -345,7 +347,7 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
     server.join().unwrap();
 }
 
-use crate::eds::operation::{DELETE, SUBMIT};
+use crate::eds::routes::{DELETE, SUBMIT};
 
 fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
     let doc = json!({"Id":42,"DokumentaVeids":"MN","DokumentaVersija":"MNv6","Izveidots":"2026-01-01","StatussId":0,"Statuss":"ready","IrBridinajumi":true,"VarIesniegt":true,"VarDzest":true});

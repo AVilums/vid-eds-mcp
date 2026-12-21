@@ -209,7 +209,7 @@ fn audit_read_contracts() {
         prepare(key, op, &mut input).unwrap_or_else(|e| panic!("{key} {e}"));
         if let Route::Content(code) = Route::parse(key) {
             assert!(
-                crate::eds::forms::content_contract(code, op, &catalog),
+                crate::eds::routes::content_contract(code, op, &catalog),
                 "{key}"
             );
             continue;

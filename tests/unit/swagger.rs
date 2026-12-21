@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::Settings;
-use crate::eds::{Eds, forms};
+use crate::eds::{Eds, routes};
 
 fn schema() -> Value {
     let catalog=Catalog::parse(json!({
@@ -22,7 +22,7 @@ fn schema() -> Value {
             "Unused":{"type":"object","properties":{}}
         }
     }).to_string().as_bytes()).unwrap();
-    forms::draft_schema(&catalog, "POST /api/doc/mmkv1").unwrap()
+    routes::draft_schema(&catalog, "POST /api/doc/mmkv1").unwrap()
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn method_and_path_disambiguate_ids_and_incomplete_contracts_fail() {
     },"definitions":{}});
     let catalog = Catalog::parse(spec.to_string().as_bytes()).unwrap();
     assert_eq!(catalog.operations.len(), 3);
-    assert!(forms::draft_schema(&catalog, "POST /api/doc/newv1").is_err());
+    assert!(routes::draft_schema(&catalog, "POST /api/doc/newv1").is_err());
     assert!(Catalog::parse(b"{}").is_none());
 }
 
@@ -136,7 +136,7 @@ fn dynamic_drafts_require_matching_models_and_creation_status() {
         "responses":{"201":{"schema":{"type":"integer"}}}
     }}},"definitions":{"Futurev12.Body":{"type":"object","properties":{"Amount":{"type":"number"}}}}});
     let resolves = |spec: &Value| {
-        forms::draft_schema(
+        routes::draft_schema(
             &Catalog::parse(spec.to_string().as_bytes()).unwrap(),
             "POST /api/doc/futurev12",
         )

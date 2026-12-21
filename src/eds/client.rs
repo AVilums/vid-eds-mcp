@@ -1,37 +1,14 @@
-use super::Error;
-use super::previews::Previews;
-use crate::swagger::Catalog;
+use super::{Eds, Error};
 use crate::{
-    config::Settings,
     http::{Client, Method, Reply},
+    swagger::Catalog,
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::io;
-use std::sync::{Arc, Mutex};
+use std::{io, sync::Arc};
 
 pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
-pub(super) const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
-
-pub struct Eds {
-    catalog: Mutex<Option<Arc<Catalog>>>,
-    // The catalog is immutable for the lifetime of this client.
-    pub(super) draft_schemas: super::forms::DraftSchemas,
-    pub(super) previews: Previews,
-    http: Client,
-    pub(super) settings: Settings,
-}
 
 impl Eds {
-    pub fn new(settings: Settings) -> Self {
-        Self {
-            catalog: Mutex::default(),
-            draft_schemas: Default::default(),
-            previews: Previews::default(),
-            http: Client::new("eds.vid.gov.lv"),
-            settings,
-        }
-    }
-
     pub(super) fn authenticated(&self, path: &str) -> Result<EdsRequest<'_>, Error> {
         let key = self
             .settings
@@ -83,6 +60,7 @@ impl EdsRequest<'_> {
     pub(super) fn delete(self) -> Result<Reply, Error> {
         self.exchange(Method::Delete, 64 * 1024)
     }
+
     fn exchange(self, method: Method<'_>, limit: usize) -> Result<Reply, Error> {
         let reply = self
             .http
