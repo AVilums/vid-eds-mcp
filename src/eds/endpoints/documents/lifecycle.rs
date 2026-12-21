@@ -1,7 +1,8 @@
 use super::{Eds, Error, content_route};
 use crate::eds::{
-    actions::{DELETE, SUBMIT},
-    forms, reads,
+    Route,
+    operation::{DELETE, SUBMIT},
+    reads,
 };
 use ring::digest::{self, Digest, SHA256};
 use serde_json::{Value, json};
@@ -12,12 +13,12 @@ const DETAILS: &str = "GET /api/doc/{id}";
 impl Eds {
     pub(in crate::eds) fn review_document(
         &self,
-        op: &str,
+        route: Route<'_>,
         id: i32,
     ) -> Result<(Value, Digest), Error> {
-        let (permission, success) = match op {
-            SUBMIT => ("VarIesniegt", "202"),
-            DELETE => ("VarDzest", "204"),
+        let (op, permission, success) = match route {
+            Route::Submit => (SUBMIT, "VarIesniegt", "202"),
+            Route::Delete => (DELETE, "VarDzest", "204"),
             _ => return Err(Error::InvalidInput("Unsupported document action")),
         };
         let catalog = self.catalog()?;
@@ -40,7 +41,7 @@ impl Eds {
             .and_then(content_route)
             .ok_or(Error::InvalidResponse)?;
         let key = format!("GET /api/doc/{code}/{{id}}");
-        if forms::content_code(&key).is_none() || !catalog.operations.contains_key(&key) {
+        if Route::parse(&key) != Route::Content || !catalog.operations.contains_key(&key) {
             return Err(Error::Swagger);
         }
         // Compare the entire form including file bytes, without storing it in the preview.
@@ -64,32 +65,32 @@ impl Eds {
 
     pub(in crate::eds) fn apply_document_action(
         &self,
-        op: &str,
+        route: Route<'_>,
         id: i32,
         before: &Value,
     ) -> Result<Value, Error> {
-        if !self.action_enabled(op) {
+        if !route.action_enabled(self) {
             return Err(Error::InvalidInput("Document action disabled"));
         }
-        let response = match op {
-            SUBMIT => self
+        let response = match route {
+            Route::Submit => self
                 .authenticated(&format!("doc/{id}/submit"))?
                 .send(64 * 1024),
-            DELETE => self.document_request(id)?.delete(),
+            Route::Delete => self.document_request(id)?.delete(),
             _ => return Err(Error::InvalidInput("Unsupported document action")),
         };
         match response {
-            Ok(r) if op == DELETE && r.status == 204 => {
-                return Ok(json!({"operation":op,"id":id,"deleted":true}));
+            Ok(r) if route == Route::Delete && r.status == 204 => {
+                return Ok(json!({"operation":DELETE,"id":id,"deleted":true}));
             }
-            Ok(r) if op == SUBMIT && r.status == 202 => (),
+            Ok(r) if route == Route::Submit && r.status == 202 => (),
             Err(Error::Status(code @ (400 | 401 | 403 | 404 | 409 | 429))) => {
                 return Err(Error::Status(code));
             }
             _ => return Err(Error::LifecycleUnknown),
         }
         // 202 only acknowledges the job. Surface observations without inferring VID acceptance.
-        let mut result = json!({"operation":op,"id":id,"request_accepted":true,"pending":true});
+        let mut result = json!({"operation":SUBMIT,"id":id,"request_accepted":true,"pending":true});
         for delay in [500, 1000, 1500] {
             thread::sleep(Duration::from_millis(delay));
             match self.read(DETAILS, json!({"id":id})) {

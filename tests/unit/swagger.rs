@@ -95,11 +95,12 @@ fn enabling_one_action_never_enables_another() {
             validation_enabled: !drafts,
             ..Settings::default()
         });
-        assert_eq!(eds.action_enabled("POST /api/doc/mnv6"), drafts);
-        assert_eq!(eds.action_enabled(crate::eds::actions::VALIDATE), !drafts);
-        assert!(!eds.action_enabled("GET /api/doc/{id}/submit"));
-        assert!(!eds.action_enabled("POST /api/doc/newv1"));
-        assert!(!eds.action_enabled("DELETE /api/doc/{id}"));
+        let enabled = |key: &str| crate::eds::Route::parse(key).action_enabled(&eds);
+        assert_eq!(enabled("POST /api/doc/mnv6"), drafts);
+        assert_eq!(enabled(crate::eds::operation::VALIDATE), !drafts);
+        assert!(!enabled("GET /api/doc/{id}/submit"));
+        assert!(!enabled("POST /api/doc/newv1"));
+        assert!(!enabled("DELETE /api/doc/{id}"));
     }
 }
 

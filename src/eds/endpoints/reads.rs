@@ -1,8 +1,8 @@
 use crate::{
     eds::{
-        Eds, Error,
+        Eds, Error, Route,
         client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT},
-        forms,
+        operation::{PAYMENTS, POSITIONS, TAXI},
     },
     swagger,
 };
@@ -10,9 +10,6 @@ use serde_json::{Value, json};
 
 const LIMIT: &str = "atgrieztIerakstus";
 const OFFSET: &str = "izlaistIerakstus";
-const POSITIONS: &str = "GET /api/officials/positions";
-const PAYMENTS: &str = "GET /api/reports/paymenttransactions";
-const TAXI: &str = "GET /api/reports/taxicarriages";
 const RANGES: [(&str, &str); 5] = [
     ("periodsNo", "periodsLidz"),
     ("iesniegtsNo", "iesniegtsLidz"),
@@ -20,26 +17,6 @@ const RANGES: [(&str, &str); 5] = [
     ("datumsNoIntervalsNo", "datumsNoIntervalsLidz"),
     ("datumsLidzIntervalsNo", "datumsLidzIntervalsLidz"),
 ];
-
-// GET also starts validation and submission. Discovery never grants read access.
-pub fn approved(key: &str) -> bool {
-    matches!(
-        key,
-        "GET /api/doc"
-            | "GET /api/doc/{id}"
-            | "GET /api/doc/states"
-            | "GET /api/departments"
-            | "GET /api/officials"
-            | POSITIONS
-            | PAYMENTS
-            | TAXI
-            | "GET /api/reports/budgetpaymentstatus"
-            | "GET /api/reports/certificatesofresidency"
-            | "GET /api/reports/dependents"
-            | "GET /api/reports/employeeworkperiods"
-            | "GET /api/reports/taxbooks"
-    ) || forms::content_code(key).is_some()
-}
 
 pub fn schema(key: &str, op: &Value) -> Result<Value, Error> {
     let mut schema = swagger::read::parameters(key, op).ok_or(Error::Swagger)?;
@@ -141,7 +118,8 @@ fn prepare(key: &str, op: &Value, input: &mut Value) -> Result<(), Error> {
 
 impl Eds {
     pub fn read(&self, key: &str, mut input: Value) -> Result<Value, Error> {
-        if !approved(key) {
+        let kind = Route::parse(key);
+        if !kind.is_read() {
             return Err(Error::InvalidInput("Not an approved read operation"));
         }
         let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
@@ -172,7 +150,7 @@ impl Eds {
             DEFAULT_JSON_LIMIT
         };
         let mut data: Value = request.json_with_limit(limit)?;
-        if forms::content_code(key).is_some() {
+        if kind == Route::Content {
             if !data.is_object() {
                 return Err(Error::InvalidResponse);
             }

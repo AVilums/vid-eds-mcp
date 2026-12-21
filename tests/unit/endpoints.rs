@@ -192,7 +192,7 @@ fn audit_read_contracts() {
     }
     let mut count = 0;
     for (key, op) in &catalog.operations {
-        if !approved(key) {
+        if !Route::parse(key).is_read() {
             continue;
         }
         count += 1;
@@ -207,7 +207,7 @@ fn audit_read_contracts() {
             };
         }
         prepare(key, op, &mut input).unwrap_or_else(|e| panic!("{key} {e}"));
-        if forms::content_code(key).is_some() {
+        if Route::parse(key) == Route::Content {
             continue;
         }
         let rule = &op["responses"]["200"]["schema"];

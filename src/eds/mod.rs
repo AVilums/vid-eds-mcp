@@ -1,4 +1,6 @@
-pub mod actions;
+mod actions;
+pub mod operation;
+pub use operation::Route;
 mod client;
 mod endpoints;
 mod error;

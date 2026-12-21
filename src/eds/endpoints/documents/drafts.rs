@@ -5,10 +5,13 @@ pub(crate) struct Draft {
 }
 
 impl Eds {
-    pub(in crate::eds) fn create_draft(&self, code: &str, body: &str) -> Result<Draft, Error> {
-        if !self.drafts_enabled()
-            || crate::eds::forms::draft_code(&format!("POST /api/doc/{code}")).is_none()
-        {
+    pub(in crate::eds) fn create_draft(
+        &self,
+        draft: crate::eds::operation::DraftRoute<'_>,
+        body: &str,
+    ) -> Result<Draft, Error> {
+        let code = draft.code;
+        if !self.drafts_enabled() {
             return Err(Error::InvalidInput(
                 "Draft creation disabled or unsupported",
             ));

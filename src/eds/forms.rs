@@ -1,12 +1,12 @@
 mod contracts;
 use crate::{
-    eds::{Eds, Error},
+    eds::{Eds, Error, operation::DraftRoute},
     swagger::Catalog,
 };
 use serde_json::{Value, json};
 
 // Reviewed route segments. Discovery alone must never expand write access.
-const FORMS: &[&str] = &[
+pub(super) const FORMS: &[&str] = &[
     "aamv1",
     "anav6",
     "andv3",
@@ -82,60 +82,61 @@ const FORMS: &[&str] = &[
     "zslv1",
 ];
 
-pub fn draft_code(operation: &str) -> Option<&str> {
-    let code = operation.strip_prefix("POST /api/doc/")?;
-    FORMS.contains(&code).then_some(code)
+#[cfg(test)]
+pub fn draft_schema(catalog: &Catalog, key: &str) -> Result<Value, Error> {
+    let super::Route::Draft(draft) = super::Route::parse(key) else {
+        return Err(Error::InvalidInput("Draft route not approved"));
+    };
+    draft.schema(catalog)
 }
 
-pub fn content_code(operation: &str) -> Option<&str> {
-    let code = operation
-        .strip_prefix("GET /api/doc/")?
-        .strip_suffix("/{id}")?;
-    FORMS.contains(&code).then_some(code)
-}
-
-pub fn draft_schema(catalog: &Catalog, operation: &str) -> Result<Value, Error> {
-    let code = draft_code(operation).ok_or(Error::InvalidInput("Draft route not approved"))?;
-    let op = catalog.operations.get(operation).ok_or(Error::Swagger)?;
-    let model = op["parameters"][0]["schema"]["$ref"]
-        .as_str()
-        .ok_or(Error::Swagger)?;
-    if !model
-        .to_ascii_lowercase()
-        .starts_with(&format!("#/definitions/{code}."))
-        || op["responses"]["201"]["schema"]["type"] != "integer"
-    {
-        return Err(Error::Swagger);
-    }
-    let mut schema = catalog
-        .body_schema(op, |key| {
-            matches!(key, "NmrKods" | "Id" | "UID" | "InformacijaPielasita")
-                || key.starts_with("Precizej")
-                || (code == "mnv6" && matches!(key, "R1" | "R2" | "R2Mais"))
-        })
-        .ok_or(Error::Swagger)?;
-    apply_period_rules(code, &mut schema)?;
-    contracts::resolve(code, &mut schema)?;
-    // Preserve the narrower original-declaration contract for MNv6.
-    if code == "mnv6" {
-        let root = &mut schema["definitions"][model.trim_start_matches("#/definitions/")];
-        for field in ["Ceturksnis", "R1_1", "R1_2", "R1_3"] {
-            if root["properties"].get(field).is_none() {
-                return Err(Error::Swagger);
-            }
-            let required = root["required"].as_array_mut().ok_or(Error::Swagger)?;
-            if !required.iter().any(|k| k == field) {
-                required.push(json!(field))
-            }
+impl DraftRoute<'_> {
+    pub fn schema(self, catalog: &Catalog) -> Result<Value, Error> {
+        let Self {
+            key: operation,
+            code,
+        } = self;
+        let op = catalog.operations.get(operation).ok_or(Error::Swagger)?;
+        let model = op["parameters"][0]["schema"]["$ref"]
+            .as_str()
+            .ok_or(Error::Swagger)?;
+        if !model
+            .to_ascii_lowercase()
+            .starts_with(&format!("#/definitions/{code}."))
+            || op["responses"]["201"]["schema"]["type"] != "integer"
+        {
+            return Err(Error::Swagger);
         }
-        root["properties"]["Gads"]["minimum"] = json!(1000);
-        root["properties"]["Gads"]["maximum"] = json!(9999);
-        root["properties"]["Epasts"]["pattern"] = json!(r"^[^@\s]+@[^@\s]+$");
+        let mut schema = catalog
+            .body_schema(op, |key| {
+                matches!(key, "NmrKods" | "Id" | "UID" | "InformacijaPielasita")
+                    || key.starts_with("Precizej")
+                    || (code == "mnv6" && matches!(key, "R1" | "R2" | "R2Mais"))
+            })
+            .ok_or(Error::Swagger)?;
+        apply_period_rules(code, &mut schema)?;
+        contracts::resolve(code, &mut schema)?;
+        // Preserve the narrower original-declaration contract for MNv6.
+        if code == "mnv6" {
+            let root = &mut schema["definitions"][model.trim_start_matches("#/definitions/")];
+            for field in ["Ceturksnis", "R1_1", "R1_2", "R1_3"] {
+                if root["properties"].get(field).is_none() {
+                    return Err(Error::Swagger);
+                }
+                let required = root["required"].as_array_mut().ok_or(Error::Swagger)?;
+                if !required.iter().any(|k| k == field) {
+                    required.push(json!(field))
+                }
+            }
+            root["properties"]["Gads"]["minimum"] = json!(1000);
+            root["properties"]["Gads"]["maximum"] = json!(9999);
+            root["properties"]["Epasts"]["pattern"] = json!(r"^[^@\s]+@[^@\s]+$");
+        }
+        Ok(schema)
     }
-    Ok(schema)
-}
 
-// Reviewed VID period fields. Never infer a route from a version prefix.
+    // Reviewed VID period fields. Never infer a route from a version prefix.
+}
 pub(super) fn excise(code: &str) -> bool {
     matches!(
         code,
@@ -314,9 +315,13 @@ fn report_period(code: &str, root: &mut Value) -> Result<bool, Error> {
 }
 
 impl Eds {
-    pub(super) fn check_draft(&self, op: &str, data: &Value) -> Result<Vec<String>, Error> {
-        let code = draft_code(op).ok_or(Error::InvalidInput("Unsupported action"))?;
-        let schema = draft_schema(self.catalog()?.as_ref(), op)?;
+    pub(super) fn check_draft(
+        &self,
+        draft: DraftRoute<'_>,
+        data: &Value,
+    ) -> Result<Vec<String>, Error> {
+        let code = draft.code;
+        let schema = draft.schema(self.catalog()?.as_ref())?;
         if data.as_object().is_none_or(|m| m.is_empty()) {
             return Err(Error::InvalidInput("Expected a nonempty declaration"));
         }

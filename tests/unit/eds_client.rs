@@ -131,7 +131,10 @@ fn audit_snapshot() {
     let missing: Vec<_> = catalog
         .operations
         .keys()
-        .filter(|key| !crate::eds::reads::approved(key) && !eds.action_enabled(key))
+        .filter(|key| {
+            let route = crate::eds::Route::parse(key);
+            !route.is_read() && !route.action_enabled(&eds)
+        })
         .map(String::as_str)
         .collect();
     assert_eq!(catalog.operations.len(), 165);
@@ -361,7 +364,7 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
     server.join().unwrap();
 }
 
-use crate::eds::actions::{DELETE, SUBMIT};
+use crate::eds::operation::{DELETE, SUBMIT};
 
 fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
     let doc = json!({"Id":42,"DokumentaVeids":"MN","DokumentaVersija":"MNv6","Izveidots":"2026-01-01","StatussId":0,"Statuss":"ready","IrBridinajumi":true,"VarIesniegt":true,"VarDzest":true});

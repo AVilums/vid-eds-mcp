@@ -1,6 +1,6 @@
 use super::json_result;
 use crate::{
-    eds::{Attachment, Eds, Error, actions, forms, reads},
+    eds::{Attachment, Eds, Error, Route, reads},
     mcp::{Access, Tool},
 };
 use schemars::JsonSchema;
@@ -101,20 +101,19 @@ const LOCAL: &[(&str, &str)] = &[
         "Retrieve a file as an embedded resource by id and attachment_id from local/attachments.",
     ),
 ];
-fn local(key: &str) -> Option<&'static str> {
-    LOCAL
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, description)| *description)
+
+fn classify(key: &str) -> (Route<'_>, Option<&'static str>) {
+    match LOCAL.iter().find(|(k, _)| *k == key) {
+        Some((_, description)) => (Route::Read, Some(description)),
+        None => (Route::parse(key), None),
+    }
 }
 
-fn access(eds: &Eds, op: &str) -> (&'static str, bool) {
-    if local(op).is_some() || reads::approved(op) {
-        ("read", true)
-    } else if actions::document_action(op) || forms::draft_code(op).is_some() {
-        ("action", eds.action_enabled(op))
-    } else {
-        ("unsupported", false)
+fn access(eds: &Eds, route: Route<'_>) -> (&'static str, bool) {
+    match route {
+        Route::Read | Route::Content => ("read", true),
+        Route::Unsupported => ("unsupported", false),
+        _ => ("action", route.action_enabled(eds)),
     }
 }
 
@@ -133,11 +132,11 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         .chain(LOCAL.iter().map(|(key, _)| (*key, &Value::Null)))
     {
         let summary = op["summary"].as_str().unwrap_or_default();
-        let description = local(key).unwrap_or_default();
+        let (route, helper) = classify(key);
         if ![
             key,
             summary,
-            description,
+            helper.unwrap_or_default(),
             op["operationId"].as_str().unwrap_or_default(),
         ]
         .iter()
@@ -145,12 +144,13 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         {
             continue;
         }
-        let (kind, mut enabled) = access(eds, key);
-        if enabled && forms::draft_code(key).is_some() {
-            enabled = forms::draft_schema(&catalog, key)
+        let (kind, mut enabled) = access(eds, route);
+        if enabled && let Route::Draft(draft) = route {
+            enabled = draft
+                .schema(&catalog)
                 .is_ok_and(|s| s.get("x-unresolved-required").is_none());
         }
-        items.push(json!({"operation":key,"access":kind,"enabled":enabled,"summary":if description.is_empty(){summary}else{description}}));
+        items.push(json!({"operation":key,"access":kind,"enabled":enabled,"summary":helper.unwrap_or(summary)}));
     }
     let end = args.offset.saturating_add(limit);
     let next = (end < items.len()).then_some(end);
@@ -161,9 +161,10 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
 
 fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
     let key = &args.operation;
-    let (kind, enabled) = access(eds, key);
+    let (route, helper) = classify(key);
+    let (kind, enabled) = access(eds, route);
     let mut result = json!({"operation":key,"access":kind,"enabled":enabled});
-    if let Some(description) = local(key) {
+    if let Some(description) = helper {
         result["input_schema"] = if key == "local/attachment" {
             json!(schemars::schema_for!(GetAttachment))
         } else {
@@ -178,16 +179,16 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
             .ok_or(Error::InvalidInput("Unknown operation"))?;
         result["summary"] = op["summary"].clone();
         result["responses"] = op["responses"].clone();
-        if forms::draft_code(key).is_some() {
-            let schema = forms::draft_schema(&catalog, key)?;
+        if let Route::Draft(draft) = route {
+            let schema = draft.schema(&catalog)?;
             if let Some(fields) = schema.get("x-unresolved-required") {
                 result["enabled"] = json!(false);
                 result["unresolved_required"] = fields.clone();
             }
             result["input_schema"] = schema;
-        } else if kind == "read" {
+        } else if route.is_read() {
             result["input_schema"] = reads::schema(key, op)?;
-        } else if kind != "unsupported" {
+        } else if route != Route::Unsupported {
             result["input_schema"] = json!(schemars::schema_for!(GetDocument));
         }
     }
