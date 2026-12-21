@@ -1,10 +1,70 @@
-pub mod actions;
+mod actions;
+mod attachments;
 mod client;
-mod endpoints;
-mod error;
-pub mod forms;
-mod previews;
+pub mod queries;
+pub mod routes;
 
-pub use client::Eds;
-pub use endpoints::{documents::Attachment, reads};
-pub use error::Error;
+pub use attachments::Attachment;
+pub use routes::Route;
+
+use crate::{config::Settings, http::Client, swagger::Catalog};
+use std::sync::{Arc, Mutex};
+
+pub struct Eds {
+    catalog: Mutex<Option<Arc<Catalog>>>,
+    // The catalog is immutable for the lifetime of this client.
+    draft_schemas: routes::DraftSchemas,
+    previews: actions::Previews,
+    http: Client,
+    settings: Settings,
+}
+
+impl Eds {
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            catalog: Mutex::default(),
+            draft_schemas: Default::default(),
+            previews: actions::Previews::default(),
+            http: Client::new("eds.vid.gov.lv"),
+            settings,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Error {
+    Schema(String),
+    Swagger,
+    InvalidInput(&'static str),
+    DraftUnknown,
+    DraftConflict,
+    ValidationUnknown,
+    LifecycleUnknown,
+    MissingKey,
+    Request,
+    Status(u16),
+    InvalidResponse,
+    TooLarge,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Schema(message) => f.write_str(message),
+            Self::Swagger => f.write_str("VID Swagger unavailable or unsupported. Retry discovery later"),
+            Self::InvalidInput(message) => f.write_str(message),
+            Self::DraftUnknown => f.write_str("Draft creation outcome unknown. Check execute_read GET /api/doc before creating another draft. Do not retry automatically"),
+            Self::DraftConflict => f.write_str("EDS returned HTTP 409. Check execute_read GET /api/doc for an existing document for this period. Do not retry automatically"),
+            Self::LifecycleUnknown => f.write_str("Document action outcome unknown. Check VID before further action. Never retry automatically. HTTP 403 cannot confirm deletion"),
+            Self::ValidationUnknown => f.write_str(
+                "Validation outcome unknown. Check execute_read GET /api/doc/{id} before requesting validation again",
+            ),
+            Self::MissingKey => f.write_str("Configure VID_EDS_KEY with a valid EDS bearer token"),
+            Self::Request => f.write_str("EDS request failed"),
+            Self::Status(code) => write!(f, "EDS returned HTTP {code}"),
+            Self::InvalidResponse => f.write_str("Unexpected EDS response format"),
+            Self::TooLarge => f.write_str("EDS response exceeded the size limit"),
+        }
+    }
+}
+impl std::error::Error for Error {}

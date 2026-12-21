@@ -1,7 +1,7 @@
 //! The server side: one thread per connection, strict parsing, and a
 //! deadline for each request.
 
-use super::{Conn, Head, read_body, read_head};
+use super::{Conn, Head, read_head};
 use std::{
     fmt::Write as _,
     io::{self, BufReader, Write},
@@ -176,24 +176,7 @@ fn read_request(reader: &mut BufReader<Conn>) -> io::Result<Incoming> {
 }
 
 fn request_body(reader: &mut impl io::BufRead, head: &Head) -> io::Result<Vec<u8>> {
-    let mut encodings = head.values("transfer-encoding");
-    if let Some(encoding) = encodings.next() {
-        if head.header("content-length").is_some()
-            || encodings.next().is_some()
-            || !encoding.eq_ignore_ascii_case("chunked")
-        {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        return super::read_chunked(reader, MAX_BODY);
-    }
-    let mut body = Vec::new();
-    read_body(
-        reader,
-        &mut body,
-        head.content_length()?.unwrap_or(0),
-        MAX_BODY,
-    )?;
-    Ok(body)
+    Ok(head.read_framed(reader, MAX_BODY)?.unwrap_or_default())
 }
 
 fn write_response(stream: &mut Conn, response: &Response, keep_alive: bool) -> io::Result<()> {

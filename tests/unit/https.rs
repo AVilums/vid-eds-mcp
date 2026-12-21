@@ -47,3 +47,44 @@ impl Client {
         client
     }
 }
+
+#[test]
+fn response_framing_distinguishes_empty_from_close_delimited() {
+    fn response(headers_and_body: &str) -> io::Result<(Reply, bool)> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let tcp = TcpStream::connect(listener.local_addr()?)?;
+        let (mut peer, _) = listener.accept()?;
+        write!(peer, "HTTP/1.1 {headers_and_body}")?;
+        peer.shutdown(std::net::Shutdown::Write)?;
+        let until = Instant::now() + Duration::from_secs(2);
+        let mut conn = BufReader::new(Conn {
+            tcp,
+            tls: None,
+            until,
+        });
+        exchange(&mut conn, until, "", 3)
+    }
+
+    for (wire, expected, reusable) in [
+        ("200 OK\r\n\r\nabc", "abc", false),
+        ("200 OK\r\nContent-Length: 0\r\n\r\n", "", true),
+        ("204 No Content\r\n\r\n", "", true),
+        ("304 Not Modified\r\nContent-Length: 30\r\n\r\n", "", true),
+        (
+            "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
+            "abc",
+            true,
+        ),
+    ] {
+        let (reply, keep) = response(wire).unwrap();
+        assert_eq!(reply.body, expected.as_bytes());
+        assert_eq!(keep, reusable);
+    }
+    for wire in [
+        "200 OK\r\n\r\nabcd",
+        "200 OK\r\nContent-Length: 4\r\n\r\nabcd",
+        "200 OK\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    ] {
+        assert!(response(wire).is_err());
+    }
+}

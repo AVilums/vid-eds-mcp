@@ -1,11 +1,21 @@
-use super::json_result;
 use crate::{
-    eds::{Attachment, Eds, Error, actions, forms, reads},
-    mcp::{Access, Tool},
+    config::Settings,
+    eds::{Attachment, Eds, Error, Route, queries, routes},
+    mcp::{self, Access, Registry, Tool},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+pub fn registry(settings: Settings) -> Registry<Eds> {
+    Registry::new(Eds::new(settings), TOOLS)
+}
+
+fn serialize_result(output: impl serde::Serialize) -> Result<Value, Error> {
+    serde_json::to_value(output)
+        .map(mcp::json_result)
+        .map_err(|_| Error::InvalidResponse)
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -54,7 +64,7 @@ macro_rules! operation {
     };
 }
 
-pub(super) const TOOLS: &[Tool<Eds>] = &[
+const TOOLS: &[Tool<Eds>] = &[
     operation!(
         Access::ReadOnly,
         list_operations,
@@ -77,7 +87,7 @@ pub(super) const TOOLS: &[Tool<Eds>] = &[
         Access::ReadOnly,
         preview_action,
         Call,
-        "Preview a draft, validation, submission or deletion. Submission and deletion read current VID metadata and content. Review the document and warnings with the user. Enabled actions return a single-use preview_id valid for 10 minutes."
+        "Preview a draft, validation, submission or deletion. Submission and deletion read current VID metadata and content. Draft previews check declared Swagger constraints only. Review the full input and unresolved_required warnings with the user. Enabled actions return a single-use preview_id valid for 10 minutes."
     ),
     operation!(
         Access::Action(Eds::actions_enabled),
@@ -101,20 +111,19 @@ const LOCAL: &[(&str, &str)] = &[
         "Retrieve a file as an embedded resource by id and attachment_id from local/attachments.",
     ),
 ];
-fn local(key: &str) -> Option<&'static str> {
-    LOCAL
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, description)| *description)
+
+fn classify(key: &str) -> (Route<'_>, Option<&'static str>) {
+    match LOCAL.iter().find(|(k, _)| *k == key) {
+        Some((_, description)) => (Route::Read, Some(description)),
+        None => (Route::parse(key), None),
+    }
 }
 
-fn access(eds: &Eds, op: &str) -> (&'static str, bool) {
-    if local(op).is_some() || reads::approved(op) {
-        ("read", true)
-    } else if actions::document_action(op) || forms::draft_code(op).is_some() {
-        ("action", eds.action_enabled(op))
-    } else {
-        ("unsupported", false)
+fn access(eds: &Eds, route: Route<'_>) -> (&'static str, bool) {
+    match route {
+        Route::Read | Route::Content(_) => ("read", true),
+        Route::Unsupported => ("unsupported", false),
+        _ => ("action", route.action_enabled(eds)),
     }
 }
 
@@ -125,7 +134,8 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     }
     let catalog = eds.catalog()?;
     let query = args.query.unwrap_or_default().to_lowercase();
-    let mut items = Vec::new();
+    let mut items = Vec::with_capacity(limit);
+    let mut total = 0;
     for (key, op) in catalog
         .operations
         .iter()
@@ -133,37 +143,51 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         .chain(LOCAL.iter().map(|(key, _)| (*key, &Value::Null)))
     {
         let summary = op["summary"].as_str().unwrap_or_default();
-        let description = local(key).unwrap_or_default();
-        if ![
-            key,
-            summary,
-            description,
-            op["operationId"].as_str().unwrap_or_default(),
-        ]
-        .iter()
-        .any(|s| s.to_lowercase().contains(&query))
+        let (route, helper) = classify(key);
+        if !query.is_empty()
+            && ![
+                key,
+                summary,
+                helper.unwrap_or_default(),
+                op["operationId"].as_str().unwrap_or_default(),
+            ]
+            .iter()
+            .any(|s| s.to_lowercase().contains(&query))
         {
             continue;
         }
-        let (kind, mut enabled) = access(eds, key);
-        if enabled && forms::draft_code(key).is_some() {
-            enabled = forms::draft_schema(&catalog, key)
-                .is_ok_and(|s| s.get("x-unresolved-required").is_none());
+        total += 1;
+        if total <= args.offset || items.len() == limit {
+            continue;
         }
-        items.push(json!({"operation":key,"access":kind,"enabled":enabled,"summary":if description.is_empty(){summary}else{description}}));
+        let (kind, mut enabled) = access(eds, route);
+        if enabled && let Route::Draft(draft) = route {
+            enabled = eds.draft_schema(draft, &catalog).is_ok();
+        } else if let Route::Content(code) = route {
+            enabled = routes::content_contract(code, op, &catalog);
+        }
+        items.push(json!({
+            "operation": key,
+            "access": kind,
+            "enabled": enabled,
+            "summary": helper.unwrap_or(summary)
+        }));
     }
-    let end = args.offset.saturating_add(limit);
-    let next = (end < items.len()).then_some(end);
-    json_result(
-        json!({"total":items.len(),"next_offset":next,"operations":items.get(args.offset..end.min(items.len())).unwrap_or_default()}),
-    )
+    let end = args.offset + items.len();
+    let next = (end < total).then_some(end);
+    Ok(mcp::json_result(json!({
+        "total": total,
+        "next_offset": next,
+        "operations": items
+    })))
 }
 
 fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
     let key = &args.operation;
-    let (kind, enabled) = access(eds, key);
+    let (route, helper) = classify(key);
+    let (kind, enabled) = access(eds, route);
     let mut result = json!({"operation":key,"access":kind,"enabled":enabled});
-    if let Some(description) = local(key) {
+    if let Some(description) = helper {
         result["input_schema"] = if key == "local/attachment" {
             json!(schemars::schema_for!(GetAttachment))
         } else {
@@ -178,20 +202,25 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
             .ok_or(Error::InvalidInput("Unknown operation"))?;
         result["summary"] = op["summary"].clone();
         result["responses"] = op["responses"].clone();
-        if forms::draft_code(key).is_some() {
-            let schema = forms::draft_schema(&catalog, key)?;
+        if let Route::Draft(draft) = route {
+            let schema = eds.draft_schema(draft, &catalog)?;
             if let Some(fields) = schema.get("x-unresolved-required") {
-                result["enabled"] = json!(false);
+                result["warning"] = json!(routes::UNRESOLVED_WARNING);
                 result["unresolved_required"] = fields.clone();
             }
-            result["input_schema"] = schema;
-        } else if kind == "read" {
-            result["input_schema"] = reads::schema(key, op)?;
-        } else if kind != "unsupported" {
+            result["input_schema"] = schema.clone();
+        } else if route.is_read() {
+            if let Route::Content(code) = route
+                && !routes::content_contract(code, op, &catalog)
+            {
+                return Err(Error::Swagger);
+            }
+            result["input_schema"] = queries::schema(key, op)?;
+        } else if route != Route::Unsupported {
             result["input_schema"] = json!(schemars::schema_for!(GetDocument));
         }
     }
-    json_result(result)
+    Ok(mcp::json_result(result))
 }
 
 fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {
@@ -208,20 +237,22 @@ fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {
             let arg = GetDocument::deserialize(&args.input)
                 .map_err(|_| Error::InvalidInput("Expected document id"))?;
             if key == "local/content" {
-                json_result(eds.get_document_content(arg.id)?)
+                eds.get_document_content(arg.id).map(mcp::json_result)
             } else {
-                json_result(eds.list_document_attachments(arg.id)?)
+                serialize_result(eds.list_document_attachments(arg.id)?)
             }
         }
-        key => json_result(eds.read(key, args.input)?),
+        key => eds.read(key, args.input).map(mcp::json_result),
     }
 }
 
 fn preview_action(eds: &Eds, args: Call) -> Result<Value, Error> {
-    json_result(eds.preview_action(&args.operation, &args.input)?)
+    eds.preview_action(&args.operation, &args.input)
+        .map(mcp::json_result)
 }
 fn execute_action(eds: &Eds, args: Confirm) -> Result<Value, Error> {
-    json_result(eds.execute_action(&args.operation, &args.input, &args.preview_id, args.confirm)?)
+    eds.execute_action(&args.operation, &args.input, &args.preview_id, args.confirm)
+        .map(mcp::json_result)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -244,7 +275,7 @@ struct GetAttachment {
 
 fn resource_result(mut file: Attachment) -> Result<Value, Error> {
     let blob = file.blob.take().ok_or(Error::InvalidResponse)?;
-    let mut result = super::json_result(&file)?;
+    let mut result = serialize_result(&file)?;
     let mut block = json!({"type": "resource", "resource": {
         "uri": format!("eds:///attachments/{}", file.attachment_id),
         "mimeType": "application/octet-stream"

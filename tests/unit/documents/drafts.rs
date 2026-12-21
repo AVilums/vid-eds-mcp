@@ -7,7 +7,7 @@ fn only_created_with_positive_integer_id_is_success() {
             body: body.as_bytes().to_vec(),
         }))
     };
-    assert_eq!(result(201, "42").unwrap().id, 42);
+    assert_eq!(result(201, "42").unwrap(), 42);
     for (status, body) in [
         (200, "42"),
         (202, "42"),

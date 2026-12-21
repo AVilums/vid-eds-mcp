@@ -1,4 +1,4 @@
-use crate::eds::{Eds, Error};
+use super::{Eds, Error};
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -7,7 +7,6 @@ use ring::digest::{Context, SHA256};
 use serde::Serialize;
 use serde_json::Value;
 
-pub(super) const FORM_LIMIT: usize = 8 * 1024 * 1024;
 const FILE_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Serialize)]
@@ -29,7 +28,8 @@ pub struct Attachments {
 
 impl Eds {
     pub fn list_document_attachments(&self, id: i32) -> Result<Attachments, Error> {
-        let (_, form) = self.document_form(id, FORM_LIMIT)?;
+        let (_, request) = self.listed_form_request(id)?;
+        let form = request.full_form()?;
         let mut attachments = Vec::new();
         collect(form, &mut attachments)?;
         Ok(Attachments { id, attachments })
@@ -139,5 +139,5 @@ fn collect(value: Value, files: &mut Vec<Attachment>) -> Result<(), Error> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/documents/attachments.rs"]
+#[path = "../../tests/unit/documents/attachments.rs"]
 mod tests;

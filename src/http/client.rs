@@ -1,6 +1,6 @@
 //! The client side: HTTPS requests to VID over kept-alive connections.
 
-use super::{Conn, Head, read_body, read_head};
+use super::{Conn, read_head};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, pki_types::ServerName};
 
 use std::{
@@ -44,7 +44,7 @@ impl Client {
         let roots = RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        // Match Barbora's ring backend. It lacks post-quantum key exchange.
+        // Reuse ring for TLS and document hashing. This provider lacks post-quantum key exchange.
         #[allow(deprecated)]
         let provider = rustls::crypto::ring::default_provider();
         let config = ClientConfig::builder_with_provider(Arc::new(provider))
@@ -63,17 +63,21 @@ impl Client {
         if !path.starts_with('/') || !path.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let verb = match method {
-            Method::Get => "GET",
-            Method::Delete => "DELETE",
-            Method::Post(_) => "POST",
+        let (verb, body_len) = match method {
+            Method::Get => ("GET", 0),
+            Method::Delete => ("DELETE", 0),
+            Method::Post(body) => ("POST", body.len()),
         };
-        let mut request = format!(
+        // Reserve space for the fixed headers and the full JSON payload.
+        let mut request = String::with_capacity(
+            256 + self.host.len() + path.len() + bearer.map_or(0, str::len) + body_len,
+        );
+        write!(request,
             "{verb} {path} HTTP/1.1\r\nhost: {}\r\nuser-agent: {}/{}\r\naccept: application/json\r\n",
             self.host,
             env!("CARGO_PKG_NAME"),
             env!("CARGO_PKG_VERSION")
-        );
+        ).unwrap();
         if let Some(key) = bearer {
             if !key.bytes().all(|b| b.is_ascii_graphic()) {
                 return Err(io::ErrorKind::InvalidInput.into());
@@ -124,13 +128,16 @@ impl Client {
     fn take_idle(&self) -> Option<BufReader<Conn>> {
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
         while let Some((since, conn)) = idle.pop() {
+            if since.elapsed() >= MAX_IDLE_AGE {
+                continue;
+            }
             let tcp = &conn.get_ref().tcp;
             let quiet = tcp.set_nonblocking(true).is_ok()
                 && tcp
                     .peek(&mut [0])
                     .is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock)
                 && tcp.set_nonblocking(false).is_ok();
-            if quiet && since.elapsed() < MAX_IDLE_AGE {
+            if quiet {
                 return Some(conn);
             }
         }
@@ -192,44 +199,23 @@ fn exchange(
             break (status, head);
         }
     };
-    let (body, framed) = read_framed(conn, &head, status, limit)?;
+    let (body, framed) = if matches!(status, 204 | 304) {
+        (Vec::new(), true)
+    } else if let Some(body) = head.read_framed(conn, limit)? {
+        (body, true)
+    } else {
+        let mut body = Vec::new();
+        conn.take(limit as u64 + 1).read_to_end(&mut body)?;
+        if body.len() > limit {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        (body, false)
+    };
     let reply = Reply { status, body };
     Ok((
         reply,
         framed && head.start.starts_with("HTTP/1.1 ") && !head.has_token("connection", "close"),
     ))
-}
-
-/// Reads a reply body. Returns it and whether its end was marked, rather than
-/// implied by the connection closing.
-fn read_framed(
-    conn: &mut BufReader<Conn>,
-    head: &Head,
-    status: u16,
-    limit: usize,
-) -> io::Result<(Vec<u8>, bool)> {
-    let mut body = Vec::new();
-    if matches!(status, 204 | 304) {
-        return Ok((body, true));
-    }
-    if let Some(encoding) = head.header("transfer-encoding") {
-        if !encoding.eq_ignore_ascii_case("chunked")
-            || head.values("transfer-encoding").count() != 1
-            || head.header("content-length").is_some()
-        {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        return Ok((super::read_chunked(conn, limit)?, true));
-    }
-    if let Some(length) = head.content_length()? {
-        read_body(conn, &mut body, length, limit)?;
-        return Ok((body, true));
-    }
-    conn.take(limit as u64 + 1).read_to_end(&mut body)?;
-    if body.len() > limit {
-        return Err(io::ErrorKind::FileTooLarge.into());
-    }
-    Ok((body, false))
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Convert Swagger 2 path/query parameters into a closed input object.
-use super::{Catalog, supported};
+use super::{Catalog, check_constraints};
 use serde_json::{Value, json};
 
 pub fn parameters(key: &str, op: &Value) -> Option<Value> {
@@ -21,7 +21,8 @@ pub fn parameters(key: &str, op: &Value) -> Option<Value> {
             if map.remove("required")?.as_bool()? {
                 required.push(name.clone())
             }
-            if !supported(&field)? || props.insert(name, field).is_some() {
+            check_constraints(&field)?;
+            if props.insert(name, field).is_some() {
                 return None;
             }
         }

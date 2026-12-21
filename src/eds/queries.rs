@@ -1,18 +1,17 @@
-use crate::{
-    eds::{
-        Eds, Error,
-        client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT},
-        forms,
-    },
-    swagger,
+use super::{
+    Eds, Error, Route,
+    client::{DEFAULT_JSON_LIMIT, EdsRequest},
+    routes::{self, PAYMENTS, POSITIONS, TAXI},
 };
+use crate::swagger;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
+const DOCUMENT_STATES: &str = "doc/states";
+const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
+const FORM_LIMIT: usize = 8 * 1024 * 1024;
 const LIMIT: &str = "atgrieztIerakstus";
 const OFFSET: &str = "izlaistIerakstus";
-const POSITIONS: &str = "GET /api/officials/positions";
-const PAYMENTS: &str = "GET /api/reports/paymenttransactions";
-const TAXI: &str = "GET /api/reports/taxicarriages";
 const RANGES: [(&str, &str); 5] = [
     ("periodsNo", "periodsLidz"),
     ("iesniegtsNo", "iesniegtsLidz"),
@@ -20,26 +19,6 @@ const RANGES: [(&str, &str); 5] = [
     ("datumsNoIntervalsNo", "datumsNoIntervalsLidz"),
     ("datumsLidzIntervalsNo", "datumsLidzIntervalsLidz"),
 ];
-
-// GET also starts validation and submission. Discovery never grants read access.
-pub fn approved(key: &str) -> bool {
-    matches!(
-        key,
-        "GET /api/doc"
-            | "GET /api/doc/{id}"
-            | "GET /api/doc/states"
-            | "GET /api/departments"
-            | "GET /api/officials"
-            | POSITIONS
-            | PAYMENTS
-            | TAXI
-            | "GET /api/reports/budgetpaymentstatus"
-            | "GET /api/reports/certificatesofresidency"
-            | "GET /api/reports/dependents"
-            | "GET /api/reports/employeeworkperiods"
-            | "GET /api/reports/taxbooks"
-    ) || forms::content_code(key).is_some()
-}
 
 pub fn schema(key: &str, op: &Value) -> Result<Value, Error> {
     let mut schema = swagger::read::parameters(key, op).ok_or(Error::Swagger)?;
@@ -141,44 +120,36 @@ fn prepare(key: &str, op: &Value, input: &mut Value) -> Result<(), Error> {
 
 impl Eds {
     pub fn read(&self, key: &str, mut input: Value) -> Result<Value, Error> {
-        if !approved(key) {
+        let kind = Route::parse(key);
+        if !kind.is_read() {
             return Err(Error::InvalidInput("Not an approved read operation"));
         }
         let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
         let catalog = self.catalog()?;
         let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
         prepare(key, op, &mut input)?;
-        let mut path = route.to_owned();
+        if let Route::Content(code) = kind {
+            if !routes::content_contract(code, op, &catalog) {
+                return Err(Error::Swagger);
+            }
+            return self.form_request(document_id(&input)?, code)?.content();
+        }
 
-        let id = if key.ends_with("/{id}") {
-            let id = input["id"]
-                .as_i64()
-                .and_then(|i| i32::try_from(i).ok())
-                .filter(|i| *i > 0)
-                .ok_or(Error::InvalidInput("Expected positive id"))?;
-            path = route.replace("{id}", &id.to_string());
-            input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
-            Some(id)
-        } else {
-            None
+        let id = (key == routes::DETAILS)
+            .then(|| document_id(&input))
+            .transpose()?;
+        let (mut request, limit) = match id {
+            Some(id) => {
+                input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
+                (self.document_request(id)?, DEFAULT_JSON_LIMIT)
+            }
+            None if route == DOCUMENT_STATES => (self.authenticated(route)?, DOCUMENT_STATES_LIMIT),
+            None => (self.authenticated(route)?, DEFAULT_JSON_LIMIT),
         };
-        let mut request = self.authenticated(&path)?;
         if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
             request = request.query(&swagger::read::query(&input).ok_or(Error::Swagger)?)?
         }
-        let limit = if route == "doc/states" {
-            DOCUMENT_STATES_LIMIT
-        } else {
-            DEFAULT_JSON_LIMIT
-        };
         let mut data: Value = request.json_with_limit(limit)?;
-        if forms::content_code(key).is_some() {
-            if !data.is_object() {
-                return Err(Error::InvalidResponse);
-            }
-            super::documents::omit_file_data(&mut data);
-            return Ok(data);
-        }
         catalog
             .filter_response(&op["responses"]["200"]["schema"], &mut data, fields)
             .ok_or(Error::InvalidResponse)?;
@@ -198,12 +169,16 @@ impl Eds {
     }
 }
 
+fn document_id(input: &Value) -> Result<i32, Error> {
+    i32::deserialize(&input["id"]).map_err(|_| Error::InvalidInput("Expected positive id"))
+}
+
 fn page(key: &str, input: &Value, mut data: Value) -> Result<Value, Error> {
     // MCP structuredContent must be an object even when VID returns an array.
     if data.is_array() {
-        let mut wrapper = json!({});
-        wrapper["data"] = data;
-        data = wrapper
+        let rows = data;
+        data = json!({});
+        data["data"] = rows;
     }
     if let Some(limit) = input[LIMIT].as_u64() {
         let offset = input[OFFSET].as_u64().ok_or(Error::Swagger)?;
@@ -227,11 +202,8 @@ fn page(key: &str, input: &Value, mut data: Value) -> Result<Value, Error> {
                 })
             });
             let total = rows.len() as u64;
-            *rows = rows
-                .drain(..)
-                .skip(offset as usize)
-                .take(limit as usize)
-                .collect();
+            rows.drain(..(offset as usize).min(rows.len()));
+            rows.truncate(limit as usize);
             data["total"] = json!(total);
             offset + limit < total
         } else {
@@ -319,6 +291,134 @@ fn fields(model: &str) -> Option<(&'static str, &'static str)> {
         _ => return None,
     })
 }
+
+// Document metadata and version lookup are also used by local helpers.
+fn validate_document_id(id: i32) -> Result<(), Error> {
+    if id <= 0 {
+        return Err(Error::InvalidInput("Document ID must be positive"));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Document {
+    #[serde(rename = "DokumentaVersija")]
+    version: Option<String>,
+    #[serde(rename = "Id")]
+    id: i32,
+}
+
+impl Eds {
+    pub(super) fn document_request(&self, id: i32) -> Result<EdsRequest<'_>, Error> {
+        validate_document_id(id)?;
+        self.authenticated(&format!("doc/{id}"))
+    }
+
+    fn listed_document_version(&self, id: i32) -> Result<String, Error> {
+        validate_document_id(id)?;
+        let documents: Vec<Document> = self
+            .authenticated("doc")?
+            .query(&[("id", id), ("atgrieztIerakstus", 1)])?
+            .json()?;
+        let document =
+            documents
+                .into_iter()
+                .find(|doc| doc.id == id)
+                .ok_or(Error::InvalidInput(
+                    "No accessible EDS document with this ID",
+                ))?;
+        document
+            .version
+            .filter(|v| !v.trim().is_empty())
+            .ok_or(Error::InvalidResponse)
+    }
+
+    // The status command checks the authenticated endpoint without fetching Swagger.
+    pub fn document_state_count(&self) -> Result<usize, Error> {
+        #[derive(Deserialize)]
+        struct DocumentState {
+            #[serde(alias = "Key", alias = "key")]
+            _id: i32,
+            #[serde(alias = "Value", alias = "value")]
+            _name: String,
+        }
+
+        let states: Vec<DocumentState> = self
+            .authenticated(DOCUMENT_STATES)?
+            .json_with_limit(DOCUMENT_STATES_LIMIT)?;
+        Ok(states.len())
+    }
+}
+
+// Only derive a single versioned form segment. EDS also uses GET for actions.
+pub(super) fn content_route(version: &str) -> Option<String> {
+    let version = version.to_ascii_lowercase();
+    let code = version.strip_prefix("dok").unwrap_or(&version);
+    if code == "vatrefundapplication" {
+        return Some("pvnav2".into());
+    }
+
+    routes::versioned(code).then(|| code.to_owned())
+}
+
+fn omit_file_data(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.remove("Saturs");
+            fields.remove("FileContent");
+            fields.values_mut().for_each(omit_file_data);
+        }
+        Value::Array(items) => items.iter_mut().for_each(omit_file_data),
+        _ => {}
+    }
+}
+
+impl Eds {
+    pub fn get_document_content(&self, id: i32) -> Result<Value, Error> {
+        let (version, request) = self.listed_form_request(id)?;
+        let mut result = json!({"id":id,"version":version});
+        result["content"] = request.content()?;
+        Ok(result)
+    }
+
+    pub(super) fn listed_form_request(&self, id: i32) -> Result<(String, EdsRequest<'_>), Error> {
+        let version = self.listed_document_version(id)?;
+        let code = content_route(&version).ok_or(Error::InvalidInput(
+            "No supported EDS content route for this version. Use GET /api/doc/{id} for metadata and feedback.",
+        ))?;
+        Ok((version, self.form_request(id, &code)?))
+    }
+
+    pub(super) fn form_request(&self, id: i32, code: &str) -> Result<EdsRequest<'_>, Error> {
+        validate_document_id(id)?;
+        self.authenticated(&format!("doc/{code}/{id}"))
+    }
+}
+
+impl EdsRequest<'_> {
+    fn form(self, limit: usize) -> Result<Value, Error> {
+        let form: Value = self.json_with_limit(limit)?;
+        if !form.is_object() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(form)
+    }
+
+    fn content(self) -> Result<Value, Error> {
+        let mut form = self.form(DEFAULT_JSON_LIMIT)?;
+        omit_file_data(&mut form);
+        Ok(form)
+    }
+
+    // Attachments and lifecycle snapshots require the original file payloads.
+    pub(super) fn full_form(self) -> Result<Value, Error> {
+        self.form(FORM_LIMIT)
+    }
+}
+
 #[cfg(test)]
-#[path = "../../../tests/unit/endpoints.rs"]
-mod tests;
+#[path = "../../tests/unit/documents/mod.rs"]
+mod document_tests;
+#[cfg(test)]
+#[path = "../../tests/unit/endpoints.rs"]
+mod query_tests;
