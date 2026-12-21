@@ -69,60 +69,34 @@ impl Catalog {
             if defs.contains_key(name) {
                 continue;
             }
-            let mut def = self.definitions.get(name)?.clone();
-            if def["type"] != "object" {
+            let original = self.definitions.get(name)?;
+            if original["type"] != "object"
+                || !original.as_object()?.keys().all(|k| {
+                    matches!(
+                        k.as_str(),
+                        "properties" | "type" | "title" | "required" | "description"
+                    )
+                })
+            {
                 return None;
             }
-            if !def.as_object()?.keys().all(|k| {
-                matches!(
-                    k.as_str(),
-                    "properties" | "type" | "title" | "required" | "description"
-                )
-            }) {
-                return None;
-            }
-            if let Some(req) = def.get("required") {
-                for key in req.as_array()? {
-                    let field = key.as_str()?;
-                    if def["properties"].get(field).is_none() {
-                        unresolved.push(format!("{name}.{field}"));
-                    }
-                }
-            }
+            let mut def = original.clone();
             let fields = def["properties"].as_object_mut()?;
             fields.retain(|key, v| v["readOnly"] != true && (reference != root || !exclude(key)));
             for field in fields.values_mut() {
-                if !supported(field)? {
-                    return None;
-                }
-                if field["type"] == "integer" {
-                    // VID annotates some integers with string lengths.
-                    field.as_object_mut()?.remove("minLength");
-                    field.as_object_mut()?.remove("maxLength");
-                }
-                let item = if field["type"] == "array" {
-                    if !supported(&field["items"])? {
-                        return None;
-                    }
-                    &field["items"]
-                } else {
-                    field
-                };
-                if let Some(r) = item["$ref"].as_str() {
-                    pending.push(r.to_owned());
-                } else if !matches!(
-                    item["type"].as_str()?,
-                    "string" | "integer" | "number" | "boolean"
-                ) {
-                    return None;
-                }
+                check_field(field, &mut pending)?;
             }
-            if let Some(mut req) = def.get("required").cloned() {
-                req.as_array_mut()?.retain(|k| {
-                    k.as_str()
-                        .is_some_and(|s| def["properties"].get(s).is_some())
-                });
-                def["required"] = req;
+            if let Some(required) = original.get("required") {
+                let mut writable = Vec::new();
+                for key in required.as_array()? {
+                    let field = key.as_str()?;
+                    if fields.contains_key(field) {
+                        writable.push(key.clone());
+                    } else if original["properties"].get(field).is_none() {
+                        unresolved.push(format!("{name}.{field}"));
+                    }
+                }
+                def["required"] = Value::Array(writable);
             }
             def["additionalProperties"] = json!(false);
             defs.insert(name.to_string(), def);
@@ -135,8 +109,33 @@ impl Catalog {
     }
 }
 
+fn check_field(field: &mut Value, pending: &mut Vec<String>) -> Option<()> {
+    check_constraints(field)?;
+    if field["type"] == "integer" {
+        // VID annotates some integers with string lengths.
+        let attributes = field.as_object_mut()?;
+        attributes.remove("minLength");
+        attributes.remove("maxLength");
+    }
+    let item = if field["type"] == "array" {
+        check_constraints(&field["items"])?;
+        &field["items"]
+    } else {
+        field
+    };
+    if let Some(reference) = item["$ref"].as_str() {
+        pending.push(reference.to_owned());
+    } else if !matches!(
+        item["type"].as_str()?,
+        "string" | "integer" | "number" | "boolean"
+    ) {
+        return None;
+    }
+    Some(())
+}
+
 // Refuse new constraints until their execution semantics are implemented.
-fn supported(field: &Value) -> Option<bool> {
+fn check_constraints(field: &Value) -> Option<()> {
     for (key, value) in field.as_object()? {
         let valid = match key.as_str() {
             "description" | "example" => true,
@@ -150,10 +149,10 @@ fn supported(field: &Value) -> Option<bool> {
             _ => false,
         };
         if !valid {
-            return Some(false);
+            return None;
         }
     }
-    Some(true)
+    Some(())
 }
 
 pub use schema::validate;

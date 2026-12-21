@@ -13,12 +13,12 @@ pub fn validate(root: &Value, input: &Value) -> Result<(), String> {
 
 struct Validator<'a> {
     root: &'a Value,
-    patterns: HashMap<String, regex::Regex>,
+    patterns: HashMap<&'a str, Result<regex::Regex, regex::Error>>,
 }
-impl Validator<'_> {
+impl<'a> Validator<'a> {
     fn check(
         &mut self,
-        rule: &Value,
+        rule: &'a Value,
         value: &Value,
         path: &str,
         depth: usize,
@@ -68,18 +68,14 @@ impl Validator<'_> {
                 }
             }
             Some("array") => {
-                for (i, v) in value
-                    .as_array()
-                    .ok_or_else(|| error("expected array"))?
-                    .iter()
-                    .enumerate()
-                {
+                let items = value.as_array().ok_or_else(|| error("expected array"))?;
+                for (i, v) in items.iter().enumerate() {
                     self.check(&rule["items"], v, &format!("{path}/{i}"), depth + 1)?;
                 }
             }
             Some("string") => {
                 let s = value.as_str().ok_or_else(|| error("expected string"))?;
-                if rule["format"] == "date" && (s.len() != 10 || !calendar_date(s)) {
+                if rule["format"] == "date" && !calendar_date(s) {
                     return Err(error("expected YYYY-MM-DD"));
                 }
                 let len = s.chars().count() as u64;
@@ -89,12 +85,13 @@ impl Validator<'_> {
                     return Err(error("invalid string length"));
                 }
                 if let Some(pattern) = rule["pattern"].as_str() {
-                    if !self.patterns.contains_key(pattern) {
-                        let re =
-                            regex::Regex::new(pattern).map_err(|_| error("unsupported pattern"))?;
-                        self.patterns.insert(pattern.to_owned(), re);
-                    }
-                    if !self.patterns[pattern].is_match(s) {
+                    let regex = self
+                        .patterns
+                        .entry(pattern)
+                        .or_insert_with(|| regex::Regex::new(pattern))
+                        .as_ref()
+                        .map_err(|_| error("unsupported pattern"))?;
+                    if !regex.is_match(s) {
                         return Err(error("pattern mismatch"));
                     }
                 }

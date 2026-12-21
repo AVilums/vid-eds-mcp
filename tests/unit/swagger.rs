@@ -7,7 +7,7 @@ fn schema() -> Value {
         "swagger":"2.0",
         "paths":{"/api/doc/mmkv1":{"post":{"parameters":[{"in":"body","required":true,"schema":{"$ref":"#/definitions/MMKv1.Model"}}],"responses":{"201":{"schema":{"type":"integer"}}}}}},
         "definitions":{
-            "MMKv1.Model":{"type":"object","required":["Id","Rows"],"properties":{
+            "MMKv1.Model":{"type":"object","required":["Id","Rows","Missing","NmrKods"],"properties":{
                 "Id":{"type":"integer","readOnly":true},"NmrKods":{"type":"string"},
                 "Rows":{"type":"array","items":{"$ref":"#/definitions/Row"}},
                 "File":{"type":"string","format":"byte"},
@@ -30,6 +30,7 @@ fn filters_output_fields_but_keeps_nested_identifiers() {
     let s = schema();
     assert_eq!(s["definitions"].as_object().unwrap().len(), 2);
     let root = &s["definitions"]["MMKv1.Model"];
+    assert_eq!(s["x-unresolved-required"], json!(["MMKv1.Model.Missing"]));
     assert_eq!(root["required"], json!(["Rows"]));
     assert!(root["properties"].get("NmrKods").is_none());
     let mut input = json!({"Rows":[{"NmrKods":"X1"}],"Count":1,"Code":"a","File":"AQ=="});
@@ -77,6 +78,8 @@ fn no_external_refs_or_unsupported_constraints() {
         json!({"$ref":"https://example.invalid"}),
         json!({"$ref":"#/definitions/Missing"}),
         json!({"type":"string","oneOf":[]}),
+        json!({"type":"array","items":{"type":"string","oneOf":[]}}),
+        json!({"type":"array","items":{"type":"array"}}),
     ] {
         let catalog = Catalog {
             operations: BTreeMap::new(),
