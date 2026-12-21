@@ -1,21 +1,72 @@
 use super::*;
 use crate::config::Settings;
+use crate::eds::routes::{DELETE, SUBMIT};
 use serde_json::{Value, json};
-use std::sync::Mutex;
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
+    sync::Mutex,
     time::Duration,
 };
 
-#[test]
-fn confirmed_draft_round_trip() {
+const DISCOVERY: &str = "GET /api/help/docs/default";
+
+struct Peer(BufReader<TcpStream>);
+
+fn loopback(script: impl FnOnce(Peer) + Send + 'static) -> (Client, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (peer, _) = listener.accept().unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let server = std::thread::spawn(move || {
-        let mut reader = BufReader::new(peer);
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let server = std::thread::spawn(move || script(Peer(BufReader::new(peer))));
+    (Client::loopback(tcp), server)
+}
+
+impl Peer {
+    fn expect(&mut self, request: &str, payload: Option<&Value>) {
+        let mut lines = self.0.by_ref().lines().map(Result::unwrap);
+        assert_eq!(lines.next().unwrap(), format!("{request} HTTP/1.1"));
+        let mut auth = Vec::new();
+        let mut length = 0;
+        for line in lines.take_while(|line| !line.is_empty()) {
+            let (name, value) = line.split_once(':').unwrap();
+            if name.eq_ignore_ascii_case("authorization") {
+                auth.push(value.trim().to_owned());
+            } else if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        if request == DISCOVERY {
+            assert!(auth.is_empty());
+        } else {
+            assert_eq!(auth, ["Bearer dummy"]);
+        }
+        if let Some(expected) = payload {
+            let mut body = vec![0; length];
+            self.0.read_exact(&mut body).unwrap();
+            assert_eq!(&serde_json::from_slice::<Value>(&body).unwrap(), expected);
+        } else {
+            assert_eq!(length, 0);
+        }
+    }
+
+    fn reply(&mut self, status: u16, body: &str) {
+        write!(
+            self.0.get_mut(),
+            "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn confirmed_draft_round_trip() {
+    let form = json!({"Gads":2026,"Ceturksnis":3,"Epasts":"test@example.invalid","Talrunis":"dummy","R1_1":1.25,"R1_2":2,"R1_3":3});
+    let op = "POST /api/doc/mnv6";
+    let expected = form.clone();
+    let (http, server) = loopback(move |mut peer| {
         let spec=json!({"swagger":"2.0","paths":{"/api/doc/mnv6":{"post":{
           "parameters":[{"in":"body","required":true,"schema":{"$ref":"#/definitions/MNv6.MNv6Model"}}],
           "responses":{"201":{"schema":{"type":"integer"}}}
@@ -23,48 +74,10 @@ fn confirmed_draft_round_trip() {
           "Gads":{"type":"integer"},"Epasts":{"type":"string"},"Talrunis":{"type":"string"},
           "Ceturksnis":{"type":"integer"},"R1_1":{"type":"number"},"R1_2":{"type":"number"},"R1_3":{"type":"number"}
         }}}}).to_string();
-        let public: Vec<_> = reader
-            .by_ref()
-            .lines()
-            .map(Result::unwrap)
-            .take_while(|l| !l.is_empty())
-            .collect();
-        assert_eq!(public[0], "GET /api/help/docs/default HTTP/1.1");
-        assert!(
-            !public
-                .iter()
-                .any(|l| l.to_lowercase().starts_with("authorization:"))
-        );
-        write!(
-            reader.get_mut(),
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
-            spec.len(),
-            spec
-        )
-        .unwrap();
-        let mut headers = reader.by_ref().lines().map(Result::unwrap);
-        assert_eq!(headers.next().unwrap(), "POST /api/doc/mnv6 HTTP/1.1");
-        let headers: Vec<_> = headers.take_while(|line| !line.is_empty()).collect();
-        assert!(headers.iter().any(|h| h == "authorization: Bearer dummy"));
-        let len = headers
-            .iter()
-            .find_map(|h| h.strip_prefix("content-length: "))
-            .unwrap()
-            .parse()
-            .unwrap();
-        let mut body = vec![0; len];
-        reader.read_exact(&mut body).unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&body).unwrap(),
-            json!({
-                "Gads":2026,"Ceturksnis":3,"Epasts":"test@example.invalid","Talrunis":"dummy",
-                "R1_1":1.25,"R1_2":2,"R1_3":3
-            })
-        );
-        reader
-            .get_mut()
-            .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 2\r\nConnection: close\r\n\r\n42")
-            .unwrap();
+        peer.expect(DISCOVERY, None);
+        peer.reply(200, &spec);
+        peer.expect(op, Some(&expected));
+        peer.reply(201, "42");
     });
     let eds = Eds {
         settings: Settings {
@@ -72,11 +85,9 @@ fn confirmed_draft_round_trip() {
             drafts_enabled: true,
             ..Settings::default()
         },
-        http: Client::loopback(tcp),
+        http,
         ..Eds::new(Settings::default())
     };
-    let form = json!({"Gads":2026,"Ceturksnis":3,"Epasts":"test@example.invalid","Talrunis":"dummy","R1_1":1.25,"R1_2":2,"R1_3":3});
-    let op = "POST /api/doc/mnv6";
     let cached = || {
         eds.draft_schemas
             .get()
@@ -230,38 +241,17 @@ fn audit_snapshot() {
 
 #[test]
 fn discovery_retries_after_invalid_json_and_shares_success() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (peer, _) = listener.accept().unwrap();
-    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let server = std::thread::spawn(move || {
-        let mut reader = BufReader::new(peer);
+    let (http, server) = loopback(|mut peer| {
         for body in [
             "invalid",
             r#"{"swagger":"2.0","paths":{"/api/doc":{"get":{}}},"definitions":{}}"#,
         ] {
-            let headers: Vec<_> = reader
-                .by_ref()
-                .lines()
-                .map(Result::unwrap)
-                .take_while(|l| !l.is_empty())
-                .collect();
-            assert_eq!(headers[0], "GET /api/help/docs/default HTTP/1.1");
-            assert!(
-                !headers
-                    .iter()
-                    .any(|h| h.to_lowercase().starts_with("authorization:"))
-            );
-            write!(
-                reader.get_mut(),
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
+            peer.expect(DISCOVERY, None);
+            peer.reply(200, body);
         }
     });
     let eds = Eds {
-        http: Client::loopback(tcp),
+        http,
         ..Eds::new(Settings::default())
     };
     assert!(matches!(eds.catalog(), Err(Error::Swagger)));
@@ -275,12 +265,7 @@ fn discovery_retries_after_invalid_json_and_shares_success() {
 
 #[test]
 fn native_read_round_trip_filters_personal_data_and_caches_spec() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (peer, _) = listener.accept().unwrap();
-    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let server = std::thread::spawn(move || {
-        let mut reader = BufReader::new(peer);
+    let (http, server) = loopback(|mut peer| {
         let spec=json!({"swagger":"2.0","paths":{
           "/api/officials":{"get":{"parameters":[
             {"name":"aktuals","in":"query","type":"boolean","required":false},
@@ -294,37 +279,22 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
             "DatumsNo":{"type":"string"},"PersonasKods":{"type":"string"}
         }}}}).to_string();
         for (route, body) in [
-            ("/api/help/docs/default", spec.as_str()),
+            (DISCOVERY, spec.as_str()),
             (
-                "/api/officials?aktuals=false&atgrieztIerakstus=1&izlaistIerakstus=0&vardsUzvards=A%26B",
+                "GET /api/officials?aktuals=false&atgrieztIerakstus=1&izlaistIerakstus=0&vardsUzvards=A%26B",
                 r#"[{"VardsUzvards":"Example","AmataKods":"01","AmataNosaukums":"Other","DatumsNo":"2024-01-01","PersonasKods":"private"}]"#,
             ),
             (
-                "/api/doc/futurev9/42",
+                "GET /api/doc/futurev9/42",
                 r#"{"R1_1":1.20,"Rows":[{"Saturs":"private"}]}"#,
             ),
         ] {
-            let headers: Vec<_> = reader
-                .by_ref()
-                .lines()
-                .map(Result::unwrap)
-                .take_while(|l| !l.is_empty())
-                .collect();
-            assert_eq!(headers[0], format!("GET {route} HTTP/1.1"));
-            assert_eq!(
-                headers.iter().any(|s| s == "authorization: Bearer dummy"),
-                !route.contains("/help/")
-            );
-            write!(
-                reader.get_mut(),
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
+            peer.expect(route, None);
+            peer.reply(200, body);
         }
     });
     let eds = Eds {
-        http: Client::loopback(tcp),
+        http,
         ..Eds::new(Settings {
             key: Some("dummy".into()),
             ..Settings::default()
@@ -347,11 +317,18 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
     server.join().unwrap();
 }
 
-use crate::eds::routes::{DELETE, SUBMIT};
-
 fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
     let doc = json!({"Id":42,"DokumentaVeids":"MN","DokumentaVersija":"MNv6","Izveidots":"2026-01-01","StatussId":0,"Statuss":"ready","IrBridinajumi":true,"VarIesniegt":true,"VarDzest":true});
-    let props:serde_json::Map<_,_>=doc.as_object().unwrap().iter().map(|(k,v)|(k.clone(),json!({"type":if v.is_string(){"string"}else if v.is_boolean(){"boolean"}else{"integer"}}))).chain([("Iesniegts".into(),json!({"type":"string"}))]).collect();
+    let mut props = json!({"Iesniegts":{"type":"string"}});
+    for (name, value) in doc.as_object().unwrap() {
+        let kind = match value {
+            Value::String(_) => "string",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "integer",
+            _ => panic!("unexpected fixture field {name}"),
+        };
+        props[name] = json!({"type":kind});
+    }
     let params =
         json!([{"name":"id","in":"path","type":"integer","format":"int32","required":true}]);
     let spec = json!({"swagger":"2.0","paths":{
@@ -359,22 +336,6 @@ fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
         "/api/doc/{id}/submit":{"get":{"parameters":params,"responses":{"202":{}}}},
         "/api/doc/mnv6/{id}":{"get":{"parameters":params,"responses":{"200":{"schema":{"$ref":"#/definitions/MNv6.Body"}}}}}
     },"definitions":{"MNv6.Body":{"type":"object"},"Documents.Dokuments":{"properties":props}}});
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (peer, _) = listener.accept().unwrap();
-    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let eds = Eds {
-        http: Client::loopback(tcp),
-        catalog: Mutex::new(Some(Arc::new(
-            Catalog::parse(spec.to_string().as_bytes()).unwrap(),
-        ))),
-        ..Eds::new(Settings {
-            key: Some("dummy".into()),
-            submission_enabled: op == SUBMIT,
-            deletion_enabled: op == DELETE,
-            ..Settings::default()
-        })
-    };
     let details = "GET /api/doc/42";
     let content = "GET /api/doc/mnv6/42";
     let form = json!({"Saturs":"private","Summa":1});
@@ -417,28 +378,27 @@ fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
             }
         }
     }
-    let server = std::thread::spawn(move || {
-        let mut reader = BufReader::new(peer);
-        for (path, status, body) in script {
-            let headers: Vec<_> = reader
-                .by_ref()
-                .lines()
-                .map(Result::unwrap)
-                .take_while(|l| !l.is_empty())
-                .collect();
-            assert_eq!(headers[0], format!("{path} HTTP/1.1"));
-            assert!(headers.iter().any(|h| h == "authorization: Bearer dummy"));
+    let (http, server) = loopback(move |mut peer| {
+        for (request, status, body) in script {
+            peer.expect(request, None);
             if status == 0 {
                 return;
             }
-            write!(
-                reader.get_mut(),
-                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
+            peer.reply(status, &body);
         }
     });
+    let eds = Eds {
+        http,
+        catalog: Mutex::new(Some(Arc::new(
+            Catalog::parse(spec.to_string().as_bytes()).unwrap(),
+        ))),
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            submission_enabled: op == SUBMIT,
+            deletion_enabled: op == DELETE,
+            ..Settings::default()
+        })
+    };
     let args = json!({"id":42});
     let other = if op == DELETE { SUBMIT } else { DELETE };
     assert_eq!(eds.preview_action(other, &args).unwrap()["enabled"], false);
