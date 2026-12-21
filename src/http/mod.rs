@@ -22,22 +22,32 @@ struct Conn {
     until: Instant,
 }
 
+enum Direction {
+    Read,
+    Write,
+}
+
 impl Conn {
-    /// Bounds the next socket operation by the deadline. Both directions
-    /// are bounded, because a TLS write may read to finish the handshake.
-    fn arm(&self) -> io::Result<()> {
+    /// Bounds the next socket operation by the deadline. TLS bounds
+    /// both directions, because a TLS write may read to finish the handshake.
+    fn arm(&self, direction: Direction) -> io::Result<()> {
         let left = self.until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        self.tcp.set_read_timeout(Some(left))?;
-        self.tcp.set_write_timeout(Some(left))
+        if self.tls.is_some() || matches!(direction, Direction::Read) {
+            self.tcp.set_read_timeout(Some(left))?;
+        }
+        if self.tls.is_some() || matches!(direction, Direction::Write) {
+            self.tcp.set_write_timeout(Some(left))?;
+        }
+        Ok(())
     }
 }
 
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.arm()?;
+        self.arm(Direction::Read)?;
         match &mut self.tls {
             Some(tls) => rustls::Stream::new(tls, &mut self.tcp).read(buf),
             None => self.tcp.read(buf),
@@ -47,7 +57,7 @@ impl Read for Conn {
 
 impl Write for Conn {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.arm()?;
+        self.arm(Direction::Write)?;
         match &mut self.tls {
             Some(tls) => rustls::Stream::new(tls, &mut self.tcp).write(buf),
             None => self.tcp.write(buf),
@@ -55,7 +65,9 @@ impl Write for Conn {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.arm()?;
+        if self.tls.is_some() {
+            self.arm(Direction::Write)?;
+        }
         match &mut self.tls {
             Some(tls) => rustls::Stream::new(tls, &mut self.tcp).flush(),
             None => Ok(()),
@@ -86,6 +98,26 @@ impl Head {
         self.values(name)
             .flat_map(|value| value.split(','))
             .any(|item| item.trim().eq_ignore_ascii_case(token))
+    }
+
+    /// None means no framing. Requests then have no body, replies end at EOF.
+    fn read_framed(&self, reader: &mut impl BufRead, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        let mut encodings = self.values("transfer-encoding");
+        if let Some(encoding) = encodings.next() {
+            if self.header("content-length").is_some()
+                || encodings.next().is_some()
+                || !encoding.eq_ignore_ascii_case("chunked")
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            return read_chunked(reader, limit).map(Some);
+        }
+        let Some(length) = self.content_length()? else {
+            return Ok(None);
+        };
+        let mut body = Vec::new();
+        read_body(reader, &mut body, length, limit)?;
+        Ok(Some(body))
     }
 
     /// The Content-Length, if there is exactly one and it is all digits.
@@ -174,29 +206,29 @@ fn read_body(
 fn read_chunked(reader: &mut impl BufRead, limit: usize) -> io::Result<Vec<u8>> {
     let mut budget = 64 * 1024u64;
     let mut line = Vec::new();
-    let mut read_line = |input: &mut dyn BufRead| -> io::Result<Vec<u8>> {
+    let mut read_line = |reader: &mut dyn BufRead, line: &mut Vec<u8>| -> io::Result<usize> {
         line.clear();
-        let n = input.take(budget.min(1024)).read_until(b'\n', &mut line)?;
+        let n = reader.take(budget.min(1024)).read_until(b'\n', line)?;
         budget -= n as u64;
         line.strip_suffix(b"\r\n")
-            .map(|s| s.to_vec())
+            .map(<[u8]>::len)
             .ok_or(io::ErrorKind::InvalidData.into())
     };
     let mut body = Vec::new();
     loop {
-        let header = read_line(reader)?;
-        let digits = header.split(|b| *b == b';').next().unwrap_or_default();
+        let len = read_line(reader, &mut line)?;
+        let digits = line[..len].split(|b| *b == b';').next().unwrap_or_default();
         if digits.is_empty() || !digits.iter().all(u8::is_ascii_hexdigit) {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let size = usize::from_str_radix(std::str::from_utf8(digits).unwrap(), 16)
             .map_err(|_| io::ErrorKind::FileTooLarge)?;
         if size == 0 {
-            while !read_line(reader)?.is_empty() {} // Discard trailers.
+            while read_line(reader, &mut line)? != 0 {} // Discard trailers.
             return Ok(body);
         }
         read_body(reader, &mut body, size, limit)?;
-        if !read_line(reader)?.is_empty() {
+        if read_line(reader, &mut line)? != 0 {
             return Err(io::ErrorKind::InvalidData.into());
         }
     }
