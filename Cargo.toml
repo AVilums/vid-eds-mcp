@@ -4,19 +4,19 @@ version = "0.3.0"
 edition = "2024"
 
 [dependencies]
-httparse = "1"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-serde_urlencoded = "0.7"
-subtle = "2"
-webpki-roots = "1"
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+dotenvy = "0.15"
+httparse = "1"
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
-dotenvy = "0.15"
-base64 = "0.22"
-ring = "0.17"
-regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
+serde_urlencoded = "0.7"
+subtle = "2"
+webpki-roots = "1"
 
 [profile.release]
 strip = true

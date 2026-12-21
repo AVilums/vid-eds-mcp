@@ -11,7 +11,7 @@ pub fn registry(settings: Settings) -> Registry<Eds> {
     Registry::new(Eds::new(settings), TOOLS)
 }
 
-fn json_result(output: impl serde::Serialize) -> Result<Value, Error> {
+fn serialize_result(output: impl serde::Serialize) -> Result<Value, Error> {
     serde_json::to_value(output)
         .map(mcp::json_result)
         .map_err(|_| Error::InvalidResponse)
@@ -239,7 +239,7 @@ fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {
             if key == "local/content" {
                 eds.get_document_content(arg.id).map(mcp::json_result)
             } else {
-                json_result(eds.list_document_attachments(arg.id)?)
+                serialize_result(eds.list_document_attachments(arg.id)?)
             }
         }
         key => eds.read(key, args.input).map(mcp::json_result),
@@ -275,7 +275,7 @@ struct GetAttachment {
 
 fn resource_result(mut file: Attachment) -> Result<Value, Error> {
     let blob = file.blob.take().ok_or(Error::InvalidResponse)?;
-    let mut result = json_result(&file)?;
+    let mut result = serialize_result(&file)?;
     let mut block = json!({"type": "resource", "resource": {
         "uri": format!("eds:///attachments/{}", file.attachment_id),
         "mimeType": "application/octet-stream"

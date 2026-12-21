@@ -4,9 +4,10 @@ use super::{
     routes::{self, PAYMENTS, POSITIONS, TAXI},
 };
 use crate::swagger;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
+const DOCUMENT_STATES: &str = "doc/states";
 const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
 const FORM_LIMIT: usize = 8 * 1024 * 1024;
 const LIMIT: &str = "atgrieztIerakstus";
@@ -142,7 +143,7 @@ impl Eds {
                 input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
                 (self.document_request(id)?, DEFAULT_JSON_LIMIT)
             }
-            None if route == "doc/states" => (self.states_request()?, DOCUMENT_STATES_LIMIT),
+            None if route == DOCUMENT_STATES => (self.authenticated(route)?, DOCUMENT_STATES_LIMIT),
             None => (self.authenticated(route)?, DEFAULT_JSON_LIMIT),
         };
         if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
@@ -331,24 +332,21 @@ impl Eds {
             .filter(|v| !v.trim().is_empty())
             .ok_or(Error::InvalidResponse)
     }
-}
 
-#[derive(Deserialize, Serialize)]
-pub struct DocumentState {
-    #[serde(alias = "Key", alias = "key")]
-    _id: i32,
-    #[serde(alias = "Value", alias = "value")]
-    _name: String,
-}
+    // The status command checks the authenticated endpoint without fetching Swagger.
+    pub fn document_state_count(&self) -> Result<usize, Error> {
+        #[derive(Deserialize)]
+        struct DocumentState {
+            #[serde(alias = "Key", alias = "key")]
+            _id: i32,
+            #[serde(alias = "Value", alias = "value")]
+            _name: String,
+        }
 
-impl Eds {
-    fn states_request(&self) -> Result<EdsRequest<'_>, Error> {
-        self.authenticated("doc/states")
-    }
-
-    pub fn list_document_states(&self) -> Result<Vec<DocumentState>, Error> {
-        self.states_request()?
-            .json_with_limit(DOCUMENT_STATES_LIMIT)
+        let states: Vec<DocumentState> = self
+            .authenticated(DOCUMENT_STATES)?
+            .json_with_limit(DOCUMENT_STATES_LIMIT)?;
+        Ok(states.len())
     }
 }
 

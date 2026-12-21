@@ -2,24 +2,6 @@ use super::*;
 use crate::config::Settings;
 
 #[test]
-fn states_contract() {
-    let eds = Eds::new(Settings {
-        key: Some("dummy".into()),
-        ..Settings::default()
-    });
-    let request = eds.states_request().unwrap();
-    assert_eq!(request.path, "/api/doc/states");
-    let states = serde_json::from_slice::<Vec<DocumentState>>(
-        r#"[{"Key":1,"Value":"Kļūdains"},{"Key":5,"Value":"Iesniegts"}]"#.as_bytes(),
-    )
-    .unwrap();
-    assert_eq!(states[0]._name, "Kļūdains");
-    assert_eq!(states[1]._id, 5);
-    assert_eq!(states[1]._name, "Iesniegts");
-    assert!(serde_json::from_slice::<Vec<DocumentState>>(b"[{}]").is_err());
-}
-
-#[test]
 fn document_request_uses_only_the_numeric_id() {
     let eds = Eds::new(Settings {
         key: Some("dummy".into()),

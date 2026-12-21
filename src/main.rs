@@ -54,7 +54,7 @@ fn run() -> Result<(), Box<dyn Error>> {
             let eds = Eds::new(Settings::load(path)?);
             println!(
                 "VID returned {} document states.",
-                eds.list_document_states()?.len()
+                eds.document_state_count()?
             );
         }
         _ => return Err("Unknown command. See --help".into()),

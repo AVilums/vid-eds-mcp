@@ -44,7 +44,7 @@ impl Client {
         let roots = RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        // Match Barbora's ring backend. It lacks post-quantum key exchange.
+        // Reuse ring for TLS and document hashing. This provider lacks post-quantum key exchange.
         #[allow(deprecated)]
         let provider = rustls::crypto::ring::default_provider();
         let config = ClientConfig::builder_with_provider(Arc::new(provider))

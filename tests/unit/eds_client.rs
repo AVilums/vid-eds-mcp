@@ -62,6 +62,32 @@ impl Peer {
 }
 
 #[test]
+fn status_checks_document_states_without_discovery() {
+    let (http, server) = loopback(|mut peer| {
+        peer.expect("GET /api/doc/states", None);
+        peer.reply(
+            200,
+            r#"[{"Key":1,"Value":"Kļūdains"},{"key":5,"value":"Iesniegts"}]"#,
+        );
+        peer.expect("GET /api/doc/states", None);
+        peer.reply(200, "[{}]");
+    });
+    let eds = Eds {
+        http,
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            ..Settings::default()
+        })
+    };
+    assert_eq!(eds.document_state_count().unwrap(), 2);
+    assert!(matches!(
+        eds.document_state_count(),
+        Err(Error::InvalidResponse)
+    ));
+    server.join().unwrap();
+}
+
+#[test]
 fn confirmed_draft_round_trip() {
     let form = json!({"Gads":2026,"Ceturksnis":3,"Epasts":"test@example.invalid","Talrunis":"dummy","R1_1":1.25,"R1_2":2,"R1_3":3});
     let op = "POST /api/doc/mnv6";
