@@ -113,6 +113,7 @@ fn period_schema(code: &str, required: Value, month: Value) -> Value {
     let model = json!({"type":"object","required":required,"properties":{
         "ParskGads":{"type":"integer"},
         "ParskMen":month,
+        "IesniegsanasVeids":{"type":"integer"},
         "ParskCeturksnis":{"type":"integer","minimum":1,"maximum":4},
         "TaksPusgads":{"type":"integer"}
     }});
@@ -285,4 +286,83 @@ fn natural_gas_is_monthly_and_unknown_contracts_remain_blocked() {
     ] {
         assert!(schema.get("x-unresolved-required").is_some());
     }
+}
+
+#[test]
+fn annual_period_and_original_only_are_specific_to_pfpisk() {
+    for code in ["pvnv6", "pfpiskv3", "pfpiskv4"] {
+        let schema = period_schema(
+            code,
+            json!([
+                "ParskGads",
+                "IesniegsanasVeids",
+                "TaksPeriodsNo",
+                "TaksPeriodsLidz"
+            ]),
+            json!({"type":"integer","minimum":0,"maximum":12}),
+        );
+        assert!(schema.get("x-unresolved-required").is_none());
+        let original = json!({"ParskGads":2022,"IesniegsanasVeids":1,"ParskMen":0});
+        assert_eq!(validate(&schema, &original).is_ok(), code != "pvnv6");
+        validate(
+            &schema,
+            &json!({"ParskGads":2022,"IesniegsanasVeids":1,"ParskCeturksnis":1}),
+        )
+        .unwrap();
+        if code.starts_with("pfpisk") {
+            for kind in [2, 12, 22] {
+                assert!(
+                    validate(
+                        &schema,
+                        &json!({"ParskGads":2022,"IesniegsanasVeids":kind,"ParskMen":1})
+                    )
+                    .is_err()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn local_timestamp_needs_a_calendar_day_and_exact_time() {
+    let rule = json!({"type":"string","format":"local-date-time"});
+    validate(&rule, &json!("2024-02-29T23:59:59")).unwrap();
+    for invalid in [
+        "2025-02-29T00:00:00",
+        "2024-01-01",
+        "2024-01-01T24:00:00",
+        "2024-01-01T12:30:00Z",
+    ] {
+        assert!(validate(&rule, &json!(invalid)).is_err());
+    }
+}
+
+#[test]
+fn payment_notice_excludes_unresolved_deregistration_and_contract_drift() {
+    let op = "POST /api/doc/pvnsv3";
+    let mut catalog=Catalog::parse(json!({
+        "swagger":"2.0","paths":{"/api/doc/pvnsv3":{"post":{
+          "parameters":[{"in":"body","required":true,"schema":{"$ref":"#/definitions/PVNSv3.PVNSv3Model"}}],
+          "responses":{"201":{"schema":{"type":"integer"}}}
+        }}},"definitions":{"PVNSv3.PVNSv3Model":{"type":"object","required":["IzslegsanasDatumsTicks"],"properties":{
+          "IesniegsanasIemesls":{"type":"string"},"IzslegsanasDatums":{"type":"string"}
+        }}}}).to_string().as_bytes()).unwrap();
+    let schema = forms::draft_schema(&catalog, op).unwrap();
+    assert!(schema.get("x-unresolved-required").is_none());
+    validate(&schema, &json!({"IesniegsanasIemesls":"C2"})).unwrap();
+    for bad in [
+        json!({"IesniegsanasIemesls":"C1"}),
+        json!({"IesniegsanasIemesls":"I"}),
+        json!({"IesniegsanasIemesls":"C2","IzslegsanasDatums":"2025-01-01"}),
+    ] {
+        assert!(validate(&schema, &bad).is_err());
+    }
+    catalog.definitions["PVNSv3.PVNSv3Model"]["required"] =
+        json!(["IzslegsanasDatumsTicks", "NewField"]);
+    assert!(
+        forms::draft_schema(&catalog, op)
+            .unwrap()
+            .get("x-unresolved-required")
+            .is_some()
+    );
 }

@@ -146,6 +146,11 @@ fn audit_snapshot() {
             data[name] = match name {
                 "Epasts" => json!("test@example.invalid"),
                 "ParskMen" if prop["type"] == "string" => json!("07"),
+                "LikmesDatums" => json!("2026-03-01"),
+                "RefundPeriod" => json!({"StartDate":"2025-01-01","EndDate":"2025-12-31"}),
+                "PVN4" => json!({"R2":10}),
+                "IesniegsanasVeids" => json!(1),
+                _ if prop["format"] == "local-date-time" => json!("2025-01-01T10:00:00"),
                 "TransportRegNum" => json!("AB123"),
                 "VaditajaRegNum" => json!("TV-12345"),
                 _ => match prop["type"].as_str().unwrap() {
@@ -167,11 +172,35 @@ fn audit_snapshot() {
             data["Gads"] = json!(2024);
             data["Menesis"] = json!(2);
         }
-        if op.ends_with("/pvnv7") {
+        if op.ends_with("/uinniv2") {
+            data["ParskGads"] = json!(2025);
+            data["ParskMen"] = json!("07");
+        }
+        if op.contains("/pfpiskv") {
+            data["ParskMen"] = json!(0);
+        }
+        if op.ends_with("/pvnv7") || op.ends_with("/pvnv6") {
             data["ParskCeturksnis"] = json!(2)
         }
         if op.ends_with("/asprv1") {
             data["PiegadesDokumentaNumurs"] = json!(1)
+        }
+        let mut bad = data.clone();
+        match op.rsplit('/').next().unwrap() {
+            "pvnav2" => bad["RefundPeriod"]["EndDate"] = json!("2024-12-31"),
+            "pvngv2" => bad["PVN4"]["R1"] = json!(5),
+            "uinniv2" => {
+                let range = json!({"Epasts":"test@example.invalid","TaksNo":"2025-01-01","TaksLidz":"2025-02-01"});
+                assert_eq!(eds.preview_action(op, &range).unwrap()["enabled"], true);
+                bad = range;
+                bad["TaksLidz"] = json!("2024-12-01");
+            }
+            "aniav3" => bad["PrecuGrupas"] = json!(""),
+            "tsrnv1" => bad["DarbaBeigsanasDatumsArLaiku"] = json!("2025-01-01T09:00:00"),
+            _ => {}
+        }
+        if bad != data {
+            assert!(eds.preview_action(op, &bad).is_err(), "{op}");
         }
         let result = eds
             .preview_action(op, &data)
@@ -186,6 +215,7 @@ fn audit_snapshot() {
     }
     eprintln!("{total} previews, {} blocked: {blocked:?}", blocked.len());
     assert_eq!(total, 73);
+    assert!(blocked.is_empty());
 }
 
 #[test]

@@ -33,3 +33,11 @@ Actions are disabled by default. Restart after changing flags. **The existing dr
 Review the full input, amounts and taxpayer context before confirming. The preview is redacted. A successful local check cannot establish tax correctness or VID acceptance. Missing required property definitions appear in `unresolved_required` and prevent execution. One-use IDs expire after ten minutes, restart or eviction from the 64-entry cache. Never automatically repeat an action. If creation is uncertain, check `GET /api/doc` first.
 
 Both transports limit incoming messages to 1 MiB, including base64 attachments and MCP framing. Keep credentials, taxpayer data and file contents out of logs.
+
+### Draft coverage
+
+Every currently reviewed form version has a synthetic preview case. VID acceptance of these drafts has not been verified. Local checks cover input structure and selected form rules. Verify the form version, reporting period, amounts and taxpayer eligibility before confirming.
+
+- PFPISKv3 and v4 support original submissions only (`IesniegsanasVeids: 1`). Use numeric `ParskMen: 0` for an annual report. PVNv6 and v7 require a month from 1 to 12 or a quarter.
+- PVNSv3 deregistration is unsupported because the published reason codes conflict. ANIAv3 requires the rate date and goods group. The server does not look up rates.
+- For PVNAv2 use `RefundPeriod.StartDate` and `RefundPeriod.EndDate`. For UINNIv2 use a year and month or a date range. Calendar dates accept YYYY-MM-DD or a midnight timestamp. TSRNv1 uses local timestamps in YYYY-MM-DDTHH:MM:SS format.

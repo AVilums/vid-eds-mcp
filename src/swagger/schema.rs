@@ -108,6 +108,14 @@ impl Validator<'_> {
             }
             Some("string") => {
                 let s = value.as_str().ok_or_else(|| error("expected string"))?;
+                if rule["format"] == "local-date-time"
+                    && (s.len() != 19
+                        || !s.get(..10).is_some_and(calendar_date)
+                        || !chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
+                            .is_ok_and(|v| v.format("%Y-%m-%dT%H:%M:%S").to_string() == s))
+                {
+                    return Err(error("expected a valid YYYY-MM-DDTHH:MM:SS"));
+                }
                 if rule["format"] == "calendar-date" && !calendar_date(s) {
                     return Err(error("expected a valid YYYY-MM-DD or YYYY-MM-DDT00:00:00"));
                 }

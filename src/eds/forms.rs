@@ -1,3 +1,4 @@
+mod contracts;
 use crate::{
     eds::{Eds, Error},
     swagger::Catalog,
@@ -115,6 +116,7 @@ pub fn draft_schema(catalog: &Catalog, operation: &str) -> Result<Value, Error> 
         })
         .ok_or(Error::Swagger)?;
     apply_period_rules(code, &mut schema)?;
+    contracts::resolve(code, &mut schema)?;
     // Preserve the narrower original-declaration contract for MNv6.
     if code == "mnv6" {
         let root = &mut schema["definitions"][model.trim_start_matches("#/definitions/")];
@@ -162,7 +164,7 @@ fn excise(code: &str) -> bool {
 fn apply_period_rules(code: &str, schema: &mut Value) -> Result<(), Error> {
     let aliases: &[&str] = match code {
         "ddzv3" | "ddzv4" | "ddzv5" | "inrv2" | "inrv3" | "zslv1" => &["TaksMenesis"],
-        "pvnv7" => &["TaksPeriodsNo", "TaksPeriodsLidz"],
+        "pvnv6" | "pvnv7" | "pfpiskv3" | "pfpiskv4" => &["TaksPeriodsNo", "TaksPeriodsLidz"],
         _ if excise(code) => &["TaxationDateTo"],
         _ => return Ok(()),
     };
@@ -260,7 +262,7 @@ fn report_period(code: &str, root: &mut Value) -> Result<bool, Error> {
     {
         return Ok(false);
     }
-    if code == "pvnv7" {
+    if matches!(code, "pvnv6" | "pvnv7" | "pfpiskv3" | "pfpiskv4") {
         let month = &props["ParskMen"];
         let quarter = &props["ParskCeturksnis"];
         if month["type"] != "integer"
@@ -279,7 +281,23 @@ fn report_period(code: &str, root: &mut Value) -> Result<bool, Error> {
             .as_object_mut()
             .ok_or(Error::Swagger)?
             .remove("TaksPusgads");
-        root["properties"]["ParskMen"]["minimum"] = json!(1);
+        if matches!(code, "pfpiskv3" | "pfpiskv4") {
+            if !root["required"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|k| k == "IesniegsanasVeids"))
+            {
+                return Ok(false);
+            }
+            let kind = &mut root["properties"]["IesniegsanasVeids"];
+            if kind["type"] != "integer" || kind.get("enum").is_some() {
+                return Ok(false);
+            }
+            kind["enum"] = json!([1]);
+            root["properties"]["ParskMen"]["description"] =
+                json!("0 for an annual report, 1–12 for a month.");
+        } else {
+            root["properties"]["ParskMen"]["minimum"] = json!(1);
+        }
         root["oneOf"] = json!([{"required":["ParskMen"]},{"required":["ParskCeturksnis"]}]);
     } else {
         if props["ParskMen"]["type"] != "string" || props["ParskMen"].get("pattern").is_some() {
@@ -314,12 +332,13 @@ impl Eds {
             validation_id(data)?;
             return Ok(Vec::new());
         }
-        draft_code(op).ok_or(Error::InvalidInput("Unsupported action"))?;
+        let code = draft_code(op).ok_or(Error::InvalidInput("Unsupported action"))?;
         let schema = draft_schema(self.catalog()?.as_ref(), op)?;
         if data.as_object().is_none_or(|m| m.is_empty()) {
             return Err(Error::InvalidInput("Expected a nonempty declaration"));
         }
         crate::swagger::validate(&schema, data).map_err(Error::Schema)?;
+        contracts::check_order(code, data)?;
         Ok(schema["x-unresolved-required"]
             .as_array()
             .into_iter()
