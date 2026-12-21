@@ -10,6 +10,9 @@ use crate::eds::{
     client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES_LIMIT, EdsRequest},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const FORM_LIMIT: usize = 8 * 1024 * 1024;
 
 fn validate_document_id(id: i32) -> Result<(), Error> {
     if id <= 0 {
@@ -51,7 +54,7 @@ struct Validation {
 }
 
 impl Eds {
-    fn document_request(&self, id: i32) -> Result<EdsRequest<'_>, Error> {
+    pub(super) fn document_request(&self, id: i32) -> Result<EdsRequest<'_>, Error> {
         validate_document_id(id)?;
         self.authenticated(&format!("doc/{id}"))
     }
@@ -93,7 +96,7 @@ pub struct DocumentState {
 }
 
 impl Eds {
-    fn states_request(&self) -> Result<EdsRequest<'_>, Error> {
+    pub(super) fn states_request(&self) -> Result<EdsRequest<'_>, Error> {
         self.authenticated("doc/states")
     }
 
@@ -127,25 +130,25 @@ fn content_route(version: &str) -> Option<String> {
 pub struct DocumentContent {
     id: i32,
     version: String,
-    content: serde_json::Value,
+    content: Value,
 }
 
-pub(super) fn omit_file_data(value: &mut serde_json::Value) {
+fn omit_file_data(value: &mut Value) {
     match value {
-        serde_json::Value::Object(fields) => {
+        Value::Object(fields) => {
             fields.remove("Saturs");
             fields.remove("FileContent");
             fields.values_mut().for_each(omit_file_data);
         }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(omit_file_data),
+        Value::Array(items) => items.iter_mut().for_each(omit_file_data),
         _ => {}
     }
 }
 
 impl Eds {
     pub fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
-        let (version, mut content) = self.document_form(id, DEFAULT_JSON_LIMIT)?;
-        omit_file_data(&mut content);
+        let (version, request) = self.listed_form_request(id)?;
+        let content = request.content()?;
         Ok(DocumentContent {
             id,
             version,
@@ -153,18 +156,38 @@ impl Eds {
         })
     }
 
-    fn document_form(&self, id: i32, limit: usize) -> Result<(String, serde_json::Value), Error> {
+    fn listed_form_request(&self, id: i32) -> Result<(String, EdsRequest<'_>), Error> {
         let version = self.listed_document_version(id)?;
-        let route = content_route(&version).ok_or(Error::InvalidInput(
+        let code = content_route(&version).ok_or(Error::InvalidInput(
             "No supported EDS content route for this version. Use GET /api/doc/{id} for metadata and feedback.",
         ))?;
-        let content: serde_json::Value = self
-            .authenticated(&format!("doc/{route}/{id}"))?
-            .json_with_limit(limit)?;
-        if !content.is_object() {
+        Ok((version, self.form_request(id, &code)?))
+    }
+
+    pub(super) fn form_request(&self, id: i32, code: &str) -> Result<EdsRequest<'_>, Error> {
+        validate_document_id(id)?;
+        self.authenticated(&format!("doc/{code}/{id}"))
+    }
+}
+
+impl EdsRequest<'_> {
+    fn form(self, limit: usize) -> Result<Value, Error> {
+        let form: Value = self.json_with_limit(limit)?;
+        if !form.is_object() {
             return Err(Error::InvalidResponse);
         }
-        Ok((version, content))
+        Ok(form)
+    }
+
+    pub(super) fn content(self) -> Result<Value, Error> {
+        let mut form = self.form(DEFAULT_JSON_LIMIT)?;
+        omit_file_data(&mut form);
+        Ok(form)
+    }
+
+    // Attachments and lifecycle snapshots require the original file payloads.
+    fn full_form(self) -> Result<Value, Error> {
+        self.form(FORM_LIMIT)
     }
 }
 

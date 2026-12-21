@@ -207,7 +207,7 @@ fn audit_read_contracts() {
             };
         }
         prepare(key, op, &mut input).unwrap_or_else(|e| panic!("{key} {e}"));
-        if Route::parse(key) == Route::Content {
+        if matches!(Route::parse(key), Route::Content(_)) {
             continue;
         }
         let rule = &op["responses"]["200"]["schema"];

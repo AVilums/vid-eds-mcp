@@ -111,7 +111,7 @@ fn classify(key: &str) -> (Route<'_>, Option<&'static str>) {
 
 fn access(eds: &Eds, route: Route<'_>) -> (&'static str, bool) {
     match route {
-        Route::Read | Route::Content => ("read", true),
+        Route::Read | Route::Content(_) => ("read", true),
         Route::Unsupported => ("unsupported", false),
         _ => ("action", route.action_enabled(eds)),
     }

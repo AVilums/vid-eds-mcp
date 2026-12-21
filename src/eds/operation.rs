@@ -17,7 +17,7 @@ pub struct DraftRoute<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Route<'a> {
     Read,
-    Content,
+    Content(&'a str),
     Draft(DraftRoute<'a>),
     Validate,
     Submit,
@@ -52,12 +52,12 @@ impl<'a> Route<'a> {
                 {
                     return Self::Draft(DraftRoute { key, code });
                 }
-                if key
+                if let Some(code) = key
                     .strip_prefix("GET /api/doc/")
                     .and_then(|path| path.strip_suffix("/{id}"))
-                    .is_some_and(|c| forms::FORMS.contains(&c))
+                    .filter(|c| forms::FORMS.contains(c))
                 {
-                    return Self::Content;
+                    return Self::Content(code);
                 }
                 Self::Unsupported
             }
@@ -65,7 +65,7 @@ impl<'a> Route<'a> {
     }
 
     pub fn is_read(self) -> bool {
-        matches!(self, Self::Read | Self::Content)
+        matches!(self, Self::Read | Self::Content(_))
     }
 
     pub fn action_enabled(self, eds: &Eds) -> bool {
@@ -74,7 +74,7 @@ impl<'a> Route<'a> {
             Self::Submit => eds.settings.submission_enabled,
             Self::Delete => eds.settings.deletion_enabled,
             Self::Draft(_) => eds.drafts_enabled(),
-            Self::Read | Self::Content | Self::Unsupported => false,
+            Self::Read | Self::Content(_) | Self::Unsupported => false,
         }
     }
 }

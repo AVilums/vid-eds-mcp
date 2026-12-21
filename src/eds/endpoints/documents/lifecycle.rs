@@ -41,13 +41,13 @@ impl Eds {
             .and_then(content_route)
             .ok_or(Error::InvalidResponse)?;
         let key = format!("GET /api/doc/{code}/{{id}}");
-        if Route::parse(&key) != Route::Content || !catalog.operations.contains_key(&key) {
+        if !matches!(Route::parse(&key), Route::Content(_))
+            || !catalog.operations.contains_key(&key)
+        {
             return Err(Error::Swagger);
         }
         // Compare the entire form including file bytes, without storing it in the preview.
-        let form: Value = self
-            .authenticated(&format!("doc/{code}/{id}"))?
-            .json_with_limit(super::attachments::FORM_LIMIT)?;
+        let form = self.form_request(id, &code)?.full_form()?;
         if form.as_object().is_none_or(|o| o.is_empty()) {
             return Err(Error::InvalidResponse);
         }

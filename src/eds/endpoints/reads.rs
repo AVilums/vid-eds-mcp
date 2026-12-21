@@ -126,7 +126,6 @@ impl Eds {
         let catalog = self.catalog()?;
         let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
         prepare(key, op, &mut input)?;
-        let mut path = route.to_owned();
 
         let id = if key.ends_with("/{id}") {
             let id = input["id"]
@@ -134,29 +133,29 @@ impl Eds {
                 .and_then(|i| i32::try_from(i).ok())
                 .filter(|i| *i > 0)
                 .ok_or(Error::InvalidInput("Expected positive id"))?;
-            path = route.replace("{id}", &id.to_string());
             input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
             Some(id)
         } else {
             None
         };
-        let mut request = self.authenticated(&path)?;
+        let (mut request, limit) = match (kind, id) {
+            (Route::Content(code), Some(id)) => (self.form_request(id, code)?, DEFAULT_JSON_LIMIT),
+            (Route::Read, Some(id)) if route == "doc/{id}" => {
+                (self.document_request(id)?, DEFAULT_JSON_LIMIT)
+            }
+            (Route::Read, None) if route == "doc/states" => {
+                (self.states_request()?, DOCUMENT_STATES_LIMIT)
+            }
+            (Route::Read, None) => (self.authenticated(route)?, DEFAULT_JSON_LIMIT),
+            _ => return Err(Error::Swagger),
+        };
         if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
             request = request.query(&swagger::read::query(&input).ok_or(Error::Swagger)?)?
         }
-        let limit = if route == "doc/states" {
-            DOCUMENT_STATES_LIMIT
-        } else {
-            DEFAULT_JSON_LIMIT
-        };
-        let mut data: Value = request.json_with_limit(limit)?;
-        if kind == Route::Content {
-            if !data.is_object() {
-                return Err(Error::InvalidResponse);
-            }
-            super::documents::omit_file_data(&mut data);
-            return Ok(data);
+        if matches!(kind, Route::Content(_)) {
+            return request.content();
         }
+        let mut data: Value = request.json_with_limit(limit)?;
         catalog
             .filter_response(&op["responses"]["200"]["schema"], &mut data, fields)
             .ok_or(Error::InvalidResponse)?;
