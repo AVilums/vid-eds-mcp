@@ -32,14 +32,6 @@ impl Eds {
         }
     }
 
-    pub fn drafts_enabled(&self) -> bool {
-        self.settings.drafts_enabled
-    }
-
-    pub fn validation_enabled(&self) -> bool {
-        self.settings.validation_enabled
-    }
-
     pub(super) fn authenticated(&self, path: &str) -> Result<EdsRequest<'_>, Error> {
         let key = self
             .settings

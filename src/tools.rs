@@ -1,11 +1,21 @@
-use super::json_result;
 use crate::{
+    config::Settings,
     eds::{Attachment, Eds, Error, Route, forms, reads},
-    mcp::{Access, Tool},
+    mcp::{self, Access, Registry, Tool},
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+pub fn registry(settings: Settings) -> Registry<Eds> {
+    Registry::new(Eds::new(settings), TOOLS)
+}
+
+fn json_result(output: impl serde::Serialize) -> Result<Value, Error> {
+    serde_json::to_value(output)
+        .map(mcp::json_result)
+        .map_err(|_| Error::InvalidResponse)
+}
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -54,7 +64,7 @@ macro_rules! operation {
     };
 }
 
-pub(super) const TOOLS: &[Tool<Eds>] = &[
+const TOOLS: &[Tool<Eds>] = &[
     operation!(
         Access::ReadOnly,
         list_operations,
@@ -165,7 +175,7 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     }
     let end = args.offset + items.len();
     let next = (end < total).then_some(end);
-    Ok(crate::mcp::json_result(json!({
+    Ok(mcp::json_result(json!({
         "total": total,
         "next_offset": next,
         "operations": items
@@ -263,7 +273,7 @@ struct GetAttachment {
 
 fn resource_result(mut file: Attachment) -> Result<Value, Error> {
     let blob = file.blob.take().ok_or(Error::InvalidResponse)?;
-    let mut result = super::json_result(&file)?;
+    let mut result = json_result(&file)?;
     let mut block = json!({"type": "resource", "resource": {
         "uri": format!("eds:///attachments/{}", file.attachment_id),
         "mimeType": "application/octet-stream"

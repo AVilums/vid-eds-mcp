@@ -302,5 +302,5 @@ fn fields(model: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 #[cfg(test)]
-#[path = "../../../tests/unit/endpoints.rs"]
+#[path = "../../tests/unit/endpoints.rs"]
 mod tests;

@@ -1,8 +1,8 @@
 use super::{Eds, forms};
 
-pub const VALIDATE: &str = "GET /api/doc/{id}/validate";
-pub const SUBMIT: &str = "GET /api/doc/{id}/submit";
-pub const DELETE: &str = "DELETE /api/doc/{id}";
+pub(super) const VALIDATE: &str = "GET /api/doc/{id}/validate";
+pub(super) const SUBMIT: &str = "GET /api/doc/{id}/submit";
+pub(super) const DELETE: &str = "DELETE /api/doc/{id}";
 
 pub(super) const POSITIONS: &str = "GET /api/officials/positions";
 pub(super) const PAYMENTS: &str = "GET /api/reports/paymenttransactions";
@@ -70,10 +70,10 @@ impl<'a> Route<'a> {
 
     pub fn action_enabled(self, eds: &Eds) -> bool {
         match self {
-            Self::Validate => eds.validation_enabled(),
+            Self::Validate => eds.settings.validation_enabled,
             Self::Submit => eds.settings.submission_enabled,
             Self::Delete => eds.settings.deletion_enabled,
-            Self::Draft(_) => eds.drafts_enabled(),
+            Self::Draft(_) => eds.settings.drafts_enabled,
             Self::Read | Self::Content(_) | Self::Unsupported => false,
         }
     }

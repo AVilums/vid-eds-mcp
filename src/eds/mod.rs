@@ -1,12 +1,13 @@
 mod actions;
-pub mod operation;
-pub use operation::Route;
 mod client;
-mod endpoints;
+mod documents;
 mod error;
 pub mod forms;
+mod operation;
 mod previews;
+pub mod reads;
 
 pub use client::Eds;
-pub use endpoints::{documents::Attachment, reads};
+pub use documents::Attachment;
 pub use error::Error;
+pub use operation::Route;

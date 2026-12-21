@@ -1,17 +1,14 @@
 use super::{Eds, Error};
 use crate::http::Reply;
-pub(crate) struct Draft {
-    pub(crate) id: i32,
-}
 
 impl Eds {
     pub(in crate::eds) fn create_draft(
         &self,
         draft: crate::eds::operation::DraftRoute<'_>,
         body: &str,
-    ) -> Result<Draft, Error> {
+    ) -> Result<i32, Error> {
         let code = draft.code;
-        if !self.drafts_enabled() {
+        if !self.settings.drafts_enabled {
             return Err(Error::InvalidInput(
                 "Draft creation disabled or unsupported",
             ));
@@ -21,12 +18,11 @@ impl Eds {
     }
 }
 
-fn draft_result(result: Result<Reply, Error>) -> Result<Draft, Error> {
+fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
     match result {
         Ok(reply) if reply.status == 201 => serde_json::from_slice::<i32>(&reply.body)
             .ok()
             .filter(|id| *id > 0)
-            .map(|id| Draft { id })
             .ok_or(Error::DraftUnknown),
         Err(Error::Status(409)) => Err(Error::DraftConflict),
         Err(Error::Status(code @ (400 | 401 | 403 | 429))) => Err(Error::Status(code)),
@@ -35,5 +31,5 @@ fn draft_result(result: Result<Reply, Error>) -> Result<Draft, Error> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/documents/drafts.rs"]
+#[path = "../../../tests/unit/documents/drafts.rs"]
 mod tests;

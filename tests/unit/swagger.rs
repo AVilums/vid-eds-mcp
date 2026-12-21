@@ -97,7 +97,7 @@ fn enabling_one_action_never_enables_another() {
         });
         let enabled = |key: &str| crate::eds::Route::parse(key).action_enabled(&eds);
         assert_eq!(enabled("POST /api/doc/mnv6"), drafts);
-        assert_eq!(enabled(crate::eds::operation::VALIDATE), !drafts);
+        assert_eq!(enabled("GET /api/doc/{id}/validate"), !drafts);
         assert!(!enabled("GET /api/doc/{id}/submit"));
         assert_eq!(enabled("POST /api/doc/newv1"), drafts);
         assert!(!enabled("DELETE /api/doc/{id}"));

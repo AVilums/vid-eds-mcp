@@ -14,6 +14,17 @@ use serde_json::Value;
 
 const FORM_LIMIT: usize = 8 * 1024 * 1024;
 
+// Only follow-up reads may repeat after a 202 response.
+fn poll(mut observe: impl FnMut() -> Result<bool, Error>) -> Result<(), Error> {
+    for delay in [500, 1000, 1500] {
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        if observe()? {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn validate_document_id(id: i32) -> Result<(), Error> {
     if id <= 0 {
         return Err(Error::InvalidInput("Document ID must be positive"));
@@ -29,42 +40,10 @@ struct Document {
     id: i32,
 }
 
-#[derive(Deserialize)]
-struct DocumentDetails {
-    #[serde(rename = "Id")]
-    id: i32,
-    #[serde(rename = "StatussId")]
-    status_id: i32,
-    #[serde(rename = "Statuss")]
-    status: String,
-    #[serde(rename = "ParbaudesRezultats")]
-    validation: Option<Validation>,
-}
-
-#[derive(Deserialize, Serialize, PartialEq)]
-struct Validation {
-    #[serde(alias = "Kluda")]
-    errors: Option<Vec<String>>,
-    #[serde(alias = "Bridinajums")]
-    warnings: Option<Vec<String>>,
-    #[serde(alias = "Informacija")]
-    information: Option<Vec<String>>,
-    #[serde(alias = "Apstiprinajums")]
-    confirmations: Option<Vec<String>>,
-}
-
 impl Eds {
     pub(super) fn document_request(&self, id: i32) -> Result<EdsRequest<'_>, Error> {
         validate_document_id(id)?;
         self.authenticated(&format!("doc/{id}"))
-    }
-
-    fn document_details(&self, id: i32) -> Result<DocumentDetails, Error> {
-        let details: DocumentDetails = self.document_request(id)?.json()?;
-        if details.id != id {
-            return Err(Error::InvalidResponse);
-        }
-        Ok(details)
     }
 
     pub(super) fn listed_document_version(&self, id: i32) -> Result<String, Error> {
@@ -183,5 +162,5 @@ impl EdsRequest<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../tests/unit/documents/mod.rs"]
+#[path = "../../../tests/unit/documents/mod.rs"]
 mod tests;

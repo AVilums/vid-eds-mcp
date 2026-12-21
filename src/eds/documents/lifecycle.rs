@@ -6,7 +6,6 @@ use crate::eds::{
 };
 use ring::digest::{self, Digest, SHA256};
 use serde_json::{Value, json};
-use std::{thread, time::Duration};
 
 const DETAILS: &str = "GET /api/doc/{id}";
 
@@ -93,27 +92,20 @@ impl Eds {
         }
         // 202 only acknowledges the job. Surface observations without inferring VID acceptance.
         let mut result = json!({"operation":SUBMIT,"id":id,"request_accepted":true,"pending":true});
-        for delay in [500, 1000, 1500] {
-            thread::sleep(Duration::from_millis(delay));
-            match self.read(DETAILS, json!({"id":id})) {
-                Ok(after) => {
-                    for key in ["StatussId", "Statuss", "Iesniegts"] {
-                        result[key] = after[key].clone();
-                    }
-                    if after["Iesniegts"] != before["Iesniegts"]
-                        && after["Iesniegts"]
-                            .as_str()
-                            .is_some_and(|s| !s.trim().is_empty())
-                    {
-                        result["pending"] = json!(false);
-                        break;
-                    }
-                }
-                Err(e) => {
-                    result["follow_up_error"] = json!(e.to_string());
-                    break;
-                }
+        let follow_up = super::poll(|| {
+            let after = self.read(DETAILS, json!({"id":id}))?;
+            for key in ["StatussId", "Statuss", "Iesniegts"] {
+                result[key] = after[key].clone();
             }
+            let submitted = after["Iesniegts"] != before["Iesniegts"]
+                && after["Iesniegts"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty());
+            result["pending"] = json!(!submitted);
+            Ok(submitted)
+        });
+        if let Err(error) = follow_up {
+            result["follow_up_error"] = json!(error.to_string());
         }
         Ok(result)
     }
