@@ -124,7 +124,8 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     }
     let catalog = eds.catalog()?;
     let query = args.query.unwrap_or_default().to_lowercase();
-    let mut items = Vec::new();
+    let mut items = Vec::with_capacity(limit);
+    let mut total = 0;
     for (key, op) in catalog
         .operations
         .iter()
@@ -133,30 +134,42 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     {
         let summary = op["summary"].as_str().unwrap_or_default();
         let (route, helper) = classify(key);
-        if ![
-            key,
-            summary,
-            helper.unwrap_or_default(),
-            op["operationId"].as_str().unwrap_or_default(),
-        ]
-        .iter()
-        .any(|s| s.to_lowercase().contains(&query))
+        if !query.is_empty()
+            && ![
+                key,
+                summary,
+                helper.unwrap_or_default(),
+                op["operationId"].as_str().unwrap_or_default(),
+            ]
+            .iter()
+            .any(|s| s.to_lowercase().contains(&query))
         {
+            continue;
+        }
+        total += 1;
+        if total <= args.offset || items.len() == limit {
             continue;
         }
         let (kind, mut enabled) = access(eds, route);
         if enabled && let Route::Draft(draft) = route {
-            enabled = draft
-                .schema(&catalog)
+            enabled = eds
+                .draft_schema(draft, &catalog)
                 .is_ok_and(|s| s.get("x-unresolved-required").is_none());
         }
-        items.push(json!({"operation":key,"access":kind,"enabled":enabled,"summary":helper.unwrap_or(summary)}));
+        items.push(json!({
+            "operation": key,
+            "access": kind,
+            "enabled": enabled,
+            "summary": helper.unwrap_or(summary)
+        }));
     }
-    let end = args.offset.saturating_add(limit);
-    let next = (end < items.len()).then_some(end);
-    json_result(
-        json!({"total":items.len(),"next_offset":next,"operations":items.get(args.offset..end.min(items.len())).unwrap_or_default()}),
-    )
+    let end = args.offset + items.len();
+    let next = (end < total).then_some(end);
+    Ok(crate::mcp::json_result(json!({
+        "total": total,
+        "next_offset": next,
+        "operations": items
+    })))
 }
 
 fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
@@ -180,12 +193,12 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
         result["summary"] = op["summary"].clone();
         result["responses"] = op["responses"].clone();
         if let Route::Draft(draft) = route {
-            let schema = draft.schema(&catalog)?;
+            let schema = eds.draft_schema(draft, &catalog)?;
             if let Some(fields) = schema.get("x-unresolved-required") {
                 result["enabled"] = json!(false);
                 result["unresolved_required"] = fields.clone();
             }
-            result["input_schema"] = schema;
+            result["input_schema"] = schema.clone();
         } else if route.is_read() {
             result["input_schema"] = reads::schema(key, op)?;
         } else if route != Route::Unsupported {

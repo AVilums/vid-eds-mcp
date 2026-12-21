@@ -87,11 +87,11 @@ pub fn draft_schema(catalog: &Catalog, key: &str) -> Result<Value, Error> {
     let super::Route::Draft(draft) = super::Route::parse(key) else {
         return Err(Error::InvalidInput("Draft route not approved"));
     };
-    draft.schema(catalog)
+    draft.resolve(catalog)
 }
 
 impl DraftRoute<'_> {
-    pub fn schema(self, catalog: &Catalog) -> Result<Value, Error> {
+    fn resolve(self, catalog: &Catalog) -> Result<Value, Error> {
         let Self {
             key: operation,
             code,
@@ -134,9 +134,9 @@ impl DraftRoute<'_> {
         }
         Ok(schema)
     }
-
-    // Reviewed VID period fields. Never infer a route from a version prefix.
 }
+
+// Reviewed VID period fields. Never infer a route from a version prefix.
 pub(super) fn excise(code: &str) -> bool {
     matches!(
         code,
@@ -315,17 +315,26 @@ fn report_period(code: &str, root: &mut Value) -> Result<bool, Error> {
 }
 
 impl Eds {
+    pub fn draft_schema(&self, draft: DraftRoute<'_>, catalog: &Catalog) -> Result<&Value, Error> {
+        self.draft_schemas
+            .get(draft.code)
+            .ok_or(Error::Swagger)?
+            .get_or_init(|| draft.resolve(catalog))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
     pub(super) fn check_draft(
         &self,
         draft: DraftRoute<'_>,
         data: &Value,
     ) -> Result<Vec<String>, Error> {
         let code = draft.code;
-        let schema = draft.schema(self.catalog()?.as_ref())?;
+        let schema = self.draft_schema(draft, self.catalog()?.as_ref())?;
         if data.as_object().is_none_or(|m| m.is_empty()) {
             return Err(Error::InvalidInput("Expected a nonempty declaration"));
         }
-        crate::swagger::validate(&schema, data).map_err(Error::Schema)?;
+        crate::swagger::validate(schema, data).map_err(Error::Schema)?;
         contracts::check_order(code, data)?;
         Ok(schema["x-unresolved-required"]
             .as_array()

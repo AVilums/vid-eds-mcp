@@ -71,12 +71,19 @@ fn confirmed_draft_round_trip() {
             ..Settings::default()
         },
         http: Client::loopback(tcp),
-        previews: Previews::default(),
-        catalog: Mutex::default(),
+        ..Eds::new(Settings::default())
     };
     let form = json!({"Gads":2026,"Ceturksnis":3,"Epasts":"test@example.invalid","Talrunis":"dummy","R1_1":1.25,"R1_2":2,"R1_3":3});
     let op = "POST /api/doc/mnv6";
+    let cached = || {
+        eds.draft_schemas
+            .values()
+            .filter(|slot| slot.get().is_some())
+            .count()
+    };
+    assert_eq!(cached(), 0);
     let preview = eds.preview_action(op, &form).unwrap();
+    assert_eq!(cached(), 1);
     assert!(!preview.to_string().contains("example.invalid"));
     let id = preview["preview_id"].as_str().unwrap();
     let mut changed = form.clone();
@@ -85,6 +92,7 @@ fn confirmed_draft_round_trip() {
     assert!(eds.execute_action(op, &form, id, false).is_err());
     let draft = eds.execute_action(op, &form, id, true).unwrap();
     assert_eq!(draft, json!({"operation":op,"id":42}));
+    assert_eq!(cached(), 1);
     assert!(eds.execute_action(op, &form, id, true).is_err());
     server.join().unwrap();
 }
