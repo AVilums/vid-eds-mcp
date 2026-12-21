@@ -126,40 +126,27 @@ impl Eds {
         let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
         let catalog = self.catalog()?;
         let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
-        if let Route::Content(code) = kind
-            && !routes::content_contract(code, op, &catalog)
-        {
-            return Err(Error::Swagger);
-        }
         prepare(key, op, &mut input)?;
+        if let Route::Content(code) = kind {
+            if !routes::content_contract(code, op, &catalog) {
+                return Err(Error::Swagger);
+            }
+            return self.form_request(document_id(&input)?, code)?.content();
+        }
 
-        let id = if key.ends_with("/{id}") {
-            let id = input["id"]
-                .as_i64()
-                .and_then(|i| i32::try_from(i).ok())
-                .filter(|i| *i > 0)
-                .ok_or(Error::InvalidInput("Expected positive id"))?;
-            input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
-            Some(id)
-        } else {
-            None
-        };
-        let (mut request, limit) = match (kind, id) {
-            (Route::Content(code), Some(id)) => (self.form_request(id, code)?, DEFAULT_JSON_LIMIT),
-            (Route::Read, Some(id)) if route == "doc/{id}" => {
+        let id = (key == routes::DETAILS)
+            .then(|| document_id(&input))
+            .transpose()?;
+        let (mut request, limit) = match id {
+            Some(id) => {
+                input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
                 (self.document_request(id)?, DEFAULT_JSON_LIMIT)
             }
-            (Route::Read, None) if route == "doc/states" => {
-                (self.states_request()?, DOCUMENT_STATES_LIMIT)
-            }
-            (Route::Read, None) => (self.authenticated(route)?, DEFAULT_JSON_LIMIT),
-            _ => return Err(Error::Swagger),
+            None if route == "doc/states" => (self.states_request()?, DOCUMENT_STATES_LIMIT),
+            None => (self.authenticated(route)?, DEFAULT_JSON_LIMIT),
         };
         if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
             request = request.query(&swagger::read::query(&input).ok_or(Error::Swagger)?)?
-        }
-        if matches!(kind, Route::Content(_)) {
-            return request.content();
         }
         let mut data: Value = request.json_with_limit(limit)?;
         catalog
@@ -181,12 +168,16 @@ impl Eds {
     }
 }
 
+fn document_id(input: &Value) -> Result<i32, Error> {
+    i32::deserialize(&input["id"]).map_err(|_| Error::InvalidInput("Expected positive id"))
+}
+
 fn page(key: &str, input: &Value, mut data: Value) -> Result<Value, Error> {
     // MCP structuredContent must be an object even when VID returns an array.
     if data.is_array() {
-        let mut wrapper = json!({});
-        wrapper["data"] = data;
-        data = wrapper
+        let rows = data;
+        data = json!({});
+        data["data"] = rows;
     }
     if let Some(limit) = input[LIMIT].as_u64() {
         let offset = input[OFFSET].as_u64().ok_or(Error::Swagger)?;
@@ -210,11 +201,8 @@ fn page(key: &str, input: &Value, mut data: Value) -> Result<Value, Error> {
                 })
             });
             let total = rows.len() as u64;
-            *rows = rows
-                .drain(..)
-                .skip(offset as usize)
-                .take(limit as usize)
-                .collect();
+            rows.drain(..(offset as usize).min(rows.len()));
+            rows.truncate(limit as usize);
             data["total"] = json!(total);
             offset + limit < total
         } else {
@@ -375,13 +363,6 @@ pub(super) fn content_route(version: &str) -> Option<String> {
     routes::versioned(code).then(|| code.to_owned())
 }
 
-#[derive(Serialize)]
-pub struct DocumentContent {
-    id: i32,
-    version: String,
-    content: Value,
-}
-
 fn omit_file_data(value: &mut Value) {
     match value {
         Value::Object(fields) => {
@@ -395,14 +376,11 @@ fn omit_file_data(value: &mut Value) {
 }
 
 impl Eds {
-    pub fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
+    pub fn get_document_content(&self, id: i32) -> Result<Value, Error> {
         let (version, request) = self.listed_form_request(id)?;
-        let content = request.content()?;
-        Ok(DocumentContent {
-            id,
-            version,
-            content,
-        })
+        let mut result = json!({"id":id,"version":version});
+        result["content"] = request.content()?;
+        Ok(result)
     }
 
     pub(super) fn listed_form_request(&self, id: i32) -> Result<(String, EdsRequest<'_>), Error> {

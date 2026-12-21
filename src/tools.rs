@@ -220,7 +220,7 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
             result["input_schema"] = json!(schemars::schema_for!(GetDocument));
         }
     }
-    json_result(result)
+    Ok(mcp::json_result(result))
 }
 
 fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {
@@ -237,20 +237,22 @@ fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {
             let arg = GetDocument::deserialize(&args.input)
                 .map_err(|_| Error::InvalidInput("Expected document id"))?;
             if key == "local/content" {
-                json_result(eds.get_document_content(arg.id)?)
+                eds.get_document_content(arg.id).map(mcp::json_result)
             } else {
                 json_result(eds.list_document_attachments(arg.id)?)
             }
         }
-        key => json_result(eds.read(key, args.input)?),
+        key => eds.read(key, args.input).map(mcp::json_result),
     }
 }
 
 fn preview_action(eds: &Eds, args: Call) -> Result<Value, Error> {
-    json_result(eds.preview_action(&args.operation, &args.input)?)
+    eds.preview_action(&args.operation, &args.input)
+        .map(mcp::json_result)
 }
 fn execute_action(eds: &Eds, args: Confirm) -> Result<Value, Error> {
-    json_result(eds.execute_action(&args.operation, &args.input, &args.preview_id, args.confirm)?)
+    eds.execute_action(&args.operation, &args.input, &args.preview_id, args.confirm)
+        .map(mcp::json_result)
 }
 
 #[derive(Deserialize, JsonSchema)]

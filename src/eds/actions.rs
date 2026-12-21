@@ -44,19 +44,15 @@ impl Eds {
     pub fn preview_action(&self, operation: &str, data: &Value) -> Result<Value, Error> {
         let route = Route::parse(operation);
         let enabled = route.action_enabled(self);
-        let mut unresolved = Vec::new();
-        let mut state = None;
-        let summary = match self.check_action(route, data)? {
-            CheckedAction::Draft(_, fields) => {
-                unresolved = fields;
-                json!({})
-            }
+        let (summary, unresolved, state) = match self.check_action(route, data)? {
+            CheckedAction::Draft(_, fields) => (json!({}), fields, None),
             CheckedAction::Review(action, id) if enabled => {
                 let (details, hash) = self.review_document(action, id)?;
-                state = Some(hash);
-                details
+                (details, vec![], Some(hash))
             }
-            CheckedAction::Validate(id) | CheckedAction::Review(_, id) => json!({"id":id}),
+            CheckedAction::Validate(id) | CheckedAction::Review(_, id) => {
+                (json!({"id":id}), vec![], None)
+            }
         };
         let id = enabled
             .then(|| self.previews.issue(&binding(operation, data), state))
@@ -98,8 +94,7 @@ impl Eds {
             CheckedAction::Draft(draft, _) => self
                 .create_draft(draft, &data.to_string())
                 .map(|id| json!({"operation":operation,"id":id})),
-            CheckedAction::Validate(id) => serde_json::to_value(self.validate_document(id)?)
-                .map_err(|_| Error::InvalidResponse),
+            CheckedAction::Validate(id) => self.validate_document(id),
             CheckedAction::Review(route, id) => {
                 let (before, current) = self.review_document(route, id)?;
                 if state.as_ref().map(|d| d.as_ref()) != Some(current.as_ref()) {
@@ -202,14 +197,19 @@ fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
 }
 
 // Only follow-up reads may repeat after a 202 response.
-fn poll(mut observe: impl FnMut() -> Result<bool, Error>) -> Result<(), Error> {
+fn poll(mut result: Value, mut observe: impl FnMut(&mut Value) -> Result<bool, Error>) -> Value {
+    result["request_accepted"] = json!(true);
+    result["pending"] = json!(true);
     for delay in [500, 1000, 1500] {
-        std::thread::sleep(std::time::Duration::from_millis(delay));
-        if observe()? {
-            break;
+        std::thread::sleep(Duration::from_millis(delay));
+        match observe(&mut result) {
+            Ok(false) => continue,
+            Ok(true) => result["pending"] = json!(false),
+            Err(error) => result["follow_up_error"] = json!(error.to_string()),
         }
+        break;
     }
-    Ok(())
+    result
 }
 
 #[derive(Deserialize)]
@@ -236,17 +236,6 @@ struct Validation {
     confirmations: Option<Vec<String>>,
 }
 
-#[derive(Serialize)]
-struct ValidationResult {
-    id: i32,
-    request_accepted: bool,
-    pending: bool,
-    status_id: Option<i32>,
-    status: Option<String>,
-    validation: Option<Validation>,
-    follow_up_error: Option<String>,
-}
-
 impl Eds {
     fn document_details(&self, id: i32) -> Result<DocumentDetails, Error> {
         let details: DocumentDetails = self.document_request(id)?.json()?;
@@ -256,7 +245,7 @@ impl Eds {
         Ok(details)
     }
 
-    fn validate_document(&self, id: i32) -> Result<ValidationResult, Error> {
+    fn validate_document(&self, id: i32) -> Result<Value, Error> {
         if !self.settings.validation_enabled {
             return Err(Error::InvalidInput("Document validation is disabled"));
         }
@@ -269,28 +258,20 @@ impl Eds {
             _ => return Err(Error::ValidationUnknown),
         }
 
-        let mut result = ValidationResult {
-            id,
-            request_accepted: true,
-            pending: true,
-            status_id: None,
-            status: None,
-            validation: None,
-            follow_up_error: None,
-        };
-        let follow_up = poll(|| {
+        let result = json!({
+            "id":id, "status_id":null, "status":null,
+            "validation":null, "follow_up_error":null
+        });
+        Ok(poll(result, |result| {
             let after = self.document_details(id)?;
             let fresh = fresh_result(&before, &after);
-            result.status_id = Some(after.status_id);
-            result.status = Some(after.status);
+            result["status_id"] = json!(after.status_id);
+            result["status"] = Value::String(after.status);
             if fresh {
-                result.pending = false;
-                result.validation = after.validation;
+                result["validation"] = json!(after.validation);
             }
             Ok(fresh)
-        });
-        result.follow_up_error = follow_up.err().map(|error| error.to_string());
-        Ok(result)
+        }))
     }
 }
 
@@ -381,23 +362,16 @@ impl Eds {
             _ => return Err(Error::LifecycleUnknown),
         }
         // 202 only acknowledges the job. Surface observations without inferring VID acceptance.
-        let mut result = json!({"operation":SUBMIT,"id":id,"request_accepted":true,"pending":true});
-        let follow_up = poll(|| {
+        Ok(poll(json!({"operation":SUBMIT,"id":id}), |result| {
             let after = self.read(DETAILS, json!({"id":id}))?;
             for key in ["StatussId", "Statuss", "Iesniegts"] {
                 result[key] = after[key].clone();
             }
-            let submitted = after["Iesniegts"] != before["Iesniegts"]
+            Ok(after["Iesniegts"] != before["Iesniegts"]
                 && after["Iesniegts"]
                     .as_str()
-                    .is_some_and(|s| !s.trim().is_empty());
-            result["pending"] = json!(!submitted);
-            Ok(submitted)
-        });
-        if let Err(error) = follow_up {
-            result["follow_up_error"] = json!(error.to_string());
-        }
-        Ok(result)
+                    .is_some_and(|s| !s.trim().is_empty()))
+        }))
     }
 }
 
