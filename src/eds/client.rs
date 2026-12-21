@@ -6,9 +6,8 @@ use crate::{
     http::{Client, Method, Reply},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use std::collections::BTreeMap;
 use std::io;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
 pub(super) const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
@@ -16,7 +15,7 @@ pub(super) const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
 pub struct Eds {
     catalog: Mutex<Option<Arc<Catalog>>>,
     // The catalog is immutable for the lifetime of this client.
-    pub(super) draft_schemas: BTreeMap<&'static str, OnceLock<Result<serde_json::Value, Error>>>,
+    pub(super) draft_schemas: super::forms::DraftSchemas,
     pub(super) previews: Previews,
     http: Client,
     pub(super) settings: Settings,
@@ -26,10 +25,7 @@ impl Eds {
     pub fn new(settings: Settings) -> Self {
         Self {
             catalog: Mutex::default(),
-            draft_schemas: super::forms::FORMS
-                .iter()
-                .map(|&code| (code, OnceLock::new()))
-                .collect(),
+            draft_schemas: Default::default(),
             previews: Previews::default(),
             http: Client::new("eds.vid.gov.lv"),
             settings,

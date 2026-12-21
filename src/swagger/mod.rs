@@ -42,6 +42,13 @@ impl Catalog {
         })
     }
 
+    pub fn object_model(&self, reference: &Value) -> bool {
+        reference
+            .as_str()
+            .and_then(|r| r.strip_prefix("#/definitions/"))
+            .is_some_and(|name| self.definitions[name]["type"] == "object")
+    }
+
     /// Build a self-contained request schema using local references only.
     pub fn body_schema(&self, op: &Value, exclude: impl Fn(&str) -> bool) -> Option<Value> {
         let [param] = op["parameters"].as_array()?.as_slice() else {
@@ -149,7 +156,6 @@ fn supported(field: &Value) -> Option<bool> {
     Some(true)
 }
 
-pub(crate) use schema::calendar_date;
 pub use schema::validate;
 #[cfg(test)]
 #[path = "../../tests/unit/swagger.rs"]

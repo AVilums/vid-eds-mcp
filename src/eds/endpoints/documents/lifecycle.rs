@@ -41,8 +41,10 @@ impl Eds {
             .and_then(content_route)
             .ok_or(Error::InvalidResponse)?;
         let key = format!("GET /api/doc/{code}/{{id}}");
-        if !matches!(Route::parse(&key), Route::Content(_))
-            || !catalog.operations.contains_key(&key)
+        if !catalog
+            .operations
+            .get(&key)
+            .is_some_and(|op| crate::eds::forms::content_contract(&code, op, &catalog))
         {
             return Err(Error::Swagger);
         }

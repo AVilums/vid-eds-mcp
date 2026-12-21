@@ -48,14 +48,14 @@ impl<'a> Route<'a> {
             _ => {
                 if let Some(code) = key
                     .strip_prefix("POST /api/doc/")
-                    .filter(|c| forms::FORMS.contains(c))
+                    .filter(|c| forms::versioned(c))
                 {
                     return Self::Draft(DraftRoute { key, code });
                 }
                 if let Some(code) = key
                     .strip_prefix("GET /api/doc/")
                     .and_then(|path| path.strip_suffix("/{id}"))
-                    .filter(|c| forms::FORMS.contains(c))
+                    .filter(|c| forms::versioned(c))
                 {
                     return Self::Content(code);
                 }

@@ -125,6 +125,11 @@ impl Eds {
         let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
         let catalog = self.catalog()?;
         let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
+        if let Route::Content(code) = kind
+            && !crate::eds::forms::content_contract(code, op, &catalog)
+        {
+            return Err(Error::Swagger);
+        }
         prepare(key, op, &mut input)?;
 
         let id = if key.ends_with("/{id}") {

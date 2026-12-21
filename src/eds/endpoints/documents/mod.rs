@@ -114,16 +114,7 @@ fn content_route(version: &str) -> Option<String> {
         return Some("pvnav2".into());
     }
 
-    let (form, revision) = code.rsplit_once('v')?;
-    if !form.starts_with(|c: char| c.is_ascii_lowercase())
-        || !form.bytes().all(|b| b.is_ascii_alphanumeric())
-        || revision.is_empty()
-        || revision.starts_with('0')
-        || !revision.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    Some(code.to_owned())
+    crate::eds::forms::versioned(code).then(|| code.to_owned())
 }
 
 #[derive(Serialize)]

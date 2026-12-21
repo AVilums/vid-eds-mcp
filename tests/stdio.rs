@@ -71,7 +71,7 @@ fn universal_tools_and_read_policy() {
             ("GET /api/doc/{id}/validate", json!({"id":1}), "approved"),
             ("DELETE /api/doc/{id}", json!({"id":1}), "approved"),
             ("GET /api/doc/{id}/submit", json!({"id":1}), "approved"),
-            ("GET /api/doc/newv1/{id}", json!({"id":1}), "approved"),
+            ("GET /api/doc/newv01/{id}", json!({"id":1}), "approved"),
             ("POST /api/doc/mnv6", json!({}), "approved"),
             ("GET /api/doc/../auth", json!({}), "approved"),
         ] {
@@ -134,7 +134,7 @@ fn single_use_confirmation_and_independent_action_policy() {
         for key in [
             "POST /api/auth",
             "DELETE /api/doc/{id}",
-            "POST /api/doc/newv1",
+            "POST /api/doc/newv01",
             "GET /api/doc/{id}/submit",
         ] {
             let r = call("preview_action", json!({"operation":key,"input":{}}));

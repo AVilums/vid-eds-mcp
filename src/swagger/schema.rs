@@ -60,35 +60,6 @@ impl Validator<'_> {
                         }
                     }
                 }
-                // Only locally generated required groups and exclusions.
-                // Remote oneOf constructs are rejected by the resolver.
-                if let Some(choices) = rule["oneOf"].as_array() {
-                    let mut matches = 0;
-                    let mut labels = Vec::new();
-                    for choice in choices {
-                        let keys: Vec<_> = choice["required"]
-                            .as_array()
-                            .ok_or_else(|| error("invalid alternative"))?
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .collect();
-                        let excluded = choice["properties"].as_object().is_some_and(|fields| {
-                            fields
-                                .iter()
-                                .any(|(key, v)| v == false && map.contains_key(key))
-                        });
-                        if !excluded && keys.iter().all(|k| map.contains_key(*k)) {
-                            matches += 1
-                        }
-                        labels.push(keys.join(" + "));
-                    }
-                    if matches != 1 {
-                        return Err(error(&format!(
-                            "provide exactly one of {}",
-                            labels.join(", ")
-                        )));
-                    }
-                }
                 for (key, v) in map {
                     let field = props
                         .get(key)
@@ -108,17 +79,6 @@ impl Validator<'_> {
             }
             Some("string") => {
                 let s = value.as_str().ok_or_else(|| error("expected string"))?;
-                if rule["format"] == "local-date-time"
-                    && (s.len() != 19
-                        || !s.get(..10).is_some_and(calendar_date)
-                        || !chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S")
-                            .is_ok_and(|v| v.format("%Y-%m-%dT%H:%M:%S").to_string() == s))
-                {
-                    return Err(error("expected a valid YYYY-MM-DDTHH:MM:SS"));
-                }
-                if rule["format"] == "calendar-date" && !calendar_date(s) {
-                    return Err(error("expected a valid YYYY-MM-DD or YYYY-MM-DDT00:00:00"));
-                }
                 if rule["format"] == "date" && (s.len() != 10 || !calendar_date(s)) {
                     return Err(error("expected YYYY-MM-DD"));
                 }
@@ -166,8 +126,7 @@ impl Validator<'_> {
     }
 }
 
-pub(crate) fn calendar_date(value: &str) -> bool {
-    let date = value.strip_suffix("T00:00:00").unwrap_or(value);
+fn calendar_date(date: &str) -> bool {
     date.len() == 10
         && !date.starts_with("0000")
         && date

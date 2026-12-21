@@ -1,6 +1,6 @@
 use super::json_result;
 use crate::{
-    eds::{Attachment, Eds, Error, Route, reads},
+    eds::{Attachment, Eds, Error, Route, forms, reads},
     mcp::{Access, Tool},
 };
 use schemars::JsonSchema;
@@ -77,7 +77,7 @@ pub(super) const TOOLS: &[Tool<Eds>] = &[
         Access::ReadOnly,
         preview_action,
         Call,
-        "Preview a draft, validation, submission or deletion. Submission and deletion read current VID metadata and content. Review the document and warnings with the user. Enabled actions return a single-use preview_id valid for 10 minutes."
+        "Preview a draft, validation, submission or deletion. Submission and deletion read current VID metadata and content. Draft previews check declared Swagger constraints only. Review the full input and unresolved_required warnings with the user. Enabled actions return a single-use preview_id valid for 10 minutes."
     ),
     operation!(
         Access::Action(Eds::actions_enabled),
@@ -152,9 +152,9 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         }
         let (kind, mut enabled) = access(eds, route);
         if enabled && let Route::Draft(draft) = route {
-            enabled = eds
-                .draft_schema(draft, &catalog)
-                .is_ok_and(|s| s.get("x-unresolved-required").is_none());
+            enabled = eds.draft_schema(draft, &catalog).is_ok();
+        } else if let Route::Content(code) = route {
+            enabled = forms::content_contract(code, op, &catalog);
         }
         items.push(json!({
             "operation": key,
@@ -195,11 +195,16 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
         if let Route::Draft(draft) = route {
             let schema = eds.draft_schema(draft, &catalog)?;
             if let Some(fields) = schema.get("x-unresolved-required") {
-                result["enabled"] = json!(false);
+                result["warning"] = json!(forms::WARNING);
                 result["unresolved_required"] = fields.clone();
             }
             result["input_schema"] = schema.clone();
         } else if route.is_read() {
+            if let Route::Content(code) = route
+                && !forms::content_contract(code, op, &catalog)
+            {
+                return Err(Error::Swagger);
+            }
             result["input_schema"] = reads::schema(key, op)?;
         } else if route != Route::Unsupported {
             result["input_schema"] = json!(schemars::schema_for!(GetDocument));

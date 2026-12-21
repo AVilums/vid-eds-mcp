@@ -1,4 +1,4 @@
-use super::{Eds, Error, Route, forms::excise};
+use super::{Eds, Error, Route};
 use serde_json::{Value, json};
 
 impl Eds {
@@ -23,36 +23,12 @@ impl Eds {
     pub fn preview_action(&self, operation: &str, data: &Value) -> Result<Value, Error> {
         let route = Route::parse(operation);
         let unresolved = self.check_action(route, data)?;
-        let enabled = unresolved.is_empty() && route.action_enabled(self);
-        let mut summary = json!({});
-        for key in [
-            "id",
-            "Gads",
-            "TaksGads",
-            "ParskGads",
-            "Ceturksnis",
-            "Menesis",
-            "TaksMenesis",
-            "ParskMen",
-            "ParskCeturksnis",
-        ] {
-            if data[key].is_i64() {
-                summary[key] = data[key].clone()
-            }
-        }
-        if matches!(route,Route::Draft(d) if excise(d.code))
-            && data["Datums"]
-                .as_str()
-                .is_some_and(crate::swagger::calendar_date)
-        {
-            summary["Datums"] = data["Datums"].clone();
-        }
-        if data["ParskMen"]
-            .as_str()
-            .is_some_and(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit()))
-        {
-            summary["ParskMen"] = data["ParskMen"].clone();
-        }
+        let enabled = route.action_enabled(self);
+        let mut summary = if matches!(route, Route::Draft(_)) {
+            json!({})
+        } else {
+            json!({"id":data["id"]})
+        };
         let state = if enabled && matches!(route, Route::Submit | Route::Delete) {
             let (details, hash) = self.review_document(route, document_id(data)?)?;
             summary = details;
@@ -63,10 +39,14 @@ impl Eds {
         let id = enabled
             .then(|| self.previews.issue(&binding(operation, data), state))
             .transpose()?;
-        Ok(
-            json!({"operation":operation,"enabled":enabled,"preview_id":id,"summary":summary,
-            "unresolved_required":unresolved,"field_count":data.as_object().map(|m|m.len()),"expires_in_seconds":600}),
-        )
+        let mut result = json!({
+            "operation":operation,"enabled":enabled,"preview_id":id,"summary":summary,
+            "unresolved_required":unresolved,"field_count":data.as_object().map(|m|m.len()),"expires_in_seconds":600
+        });
+        if !unresolved.is_empty() {
+            result["warning"] = json!(super::forms::WARNING);
+        }
+        Ok(result)
     }
 
     pub fn execute_action(
@@ -85,11 +65,7 @@ impl Eds {
         if !route.action_enabled(self) {
             return Err(Error::InvalidInput("Action disabled or unsupported"));
         }
-        if !self.check_action(route, data)?.is_empty() {
-            return Err(Error::InvalidInput(
-                "Missing required field definitions in VID Swagger. Creation blocked",
-            ));
-        }
+        self.check_action(route, data)?;
         let state = self.previews.consume(id, &binding(operation, data))?;
         if matches!(route, Route::Submit | Route::Delete) {
             let doc = document_id(data)?;
