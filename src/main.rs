@@ -4,6 +4,7 @@ mod config;
 mod eds;
 mod http;
 mod mcp;
+mod swagger;
 mod tools;
 
 use crate::{config::Settings, eds::Eds, mcp::HttpConfig};

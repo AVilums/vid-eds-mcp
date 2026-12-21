@@ -36,126 +36,95 @@ fn session(enabled: bool, test: impl FnOnce(&mut dyn FnMut(Value) -> Value)) {
 }
 
 #[test]
-fn stdio_tools() {
+fn universal_tools_and_read_policy() {
     session(false, |send| {
-        let tools = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
-        let tools = tools["result"]["tools"].as_array().unwrap();
+        let list = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 4);
         for name in [
-            "list_document_states",
-            "list_documents",
-            "get_document",
-            "get_document_content",
-            "list_document_attachments",
-            "get_document_attachment",
-            "list_departments",
-            "list_officials",
-            "get_budget_payment_status",
-            "list_payment_transactions",
-            "list_official_positions",
-            "list_dependents",
-            "list_employee_work_periods",
-            "list_residency_certificates",
-            "list_tax_books",
-            "list_taxi_carriages",
+            "list_operations",
+            "get_operation",
+            "execute_read",
+            "preview_action",
         ] {
-            let tool = tools
-                .iter()
-                .find(|tool| tool["name"] == name)
-                .unwrap_or_else(|| panic!("Missing MCP tool {name}"));
-            assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
+            assert!(
+                tools
+                    .iter()
+                    .any(|t| t["name"] == name && t["annotations"]["readOnlyHint"] == true)
+            );
         }
-        let missing = send(
-            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_document_states","arguments":{}}}),
+        let mut call = |name: &str, args: Value| {
+            send(
+                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":args}}),
+            )
+        };
+        let schema = call("get_operation", json!({"operation":"GET /api/doc"}));
+        assert_eq!(
+            schema["result"]["structuredContent"]["input_schema"]["properties"]["limit"]["maximum"],
+            100
         );
-        assert_eq!(missing["result"]["isError"], true);
-        assert!(
-            missing["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("VID_EDS_KEY")
+        for (op, input, reason) in [
+            ("GET /api/doc/states", json!({}), "VID_EDS_KEY"),
+            ("GET /api/doc", json!({"limit":101}), "limit"),
+            ("GET /api/doc/{id}/validate", json!({"id":1}), "approved"),
+            ("GET /api/doc/{id}/submit", json!({"id":1}), "approved"),
+            ("GET /api/doc/newv1/{id}", json!({"id":1}), "approved"),
+            ("POST /api/doc/mnv6", json!({}), "approved"),
+            ("GET /api/doc/../auth", json!({}), "approved"),
+        ] {
+            let reply = call("execute_read", json!({"operation":op,"input":input}));
+            assert_eq!(reply["result"]["isError"], true);
+            assert!(
+                reply["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(reason)
+            );
+        }
+        assert_eq!(
+            call("execute_action", json!({}))["error"]["message"],
+            "Unknown tool"
         );
-        let invalid = send(
-            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"list_documents","arguments":{"limit":101}}}),
-        );
-        assert_eq!(invalid["result"]["isError"], true);
-        assert!(
-            invalid["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("limit")
-        );
-    });
+    })
 }
 
 #[test]
-fn validation_requires_opt_in_and_confirmation() {
-    for enabled in [false, true] {
-        session(enabled, |send| {
-            let list = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
-            let tool = list["result"]["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|t| t["name"] == "validate_document");
-            assert_eq!(tool.is_some(), enabled);
-            if let Some(tool) = tool {
-                assert_eq!(tool["annotations"]["readOnlyHint"], false);
-            }
-            let reply = send(
-                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
-                    "name":"validate_document","arguments":{"id":42,"confirm":!enabled}
-                }}),
+fn single_use_confirmation_and_independent_action_policy() {
+    session(true, |send| {
+        let op = "GET /api/doc/{id}/validate";
+        let mut call = |name: &str, args: Value| {
+            send(
+                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":args}}),
+            )
+        };
+        let preview = call("preview_action", json!({"operation":op,"input":{"id":42}}));
+        let token = &preview["result"]["structuredContent"]["preview_id"];
+        assert!(token.is_string());
+        for (id, confirm, expected) in [
+            (42, false, "Confirm"),
+            (43, true, "changed"),
+            (42, true, "VID_EDS_KEY"),
+            (42, true, "used"),
+        ] {
+            let result = call(
+                "execute_action",
+                json!({"operation":op,"input":{"id":id},"confirm":confirm,"preview_id":token}),
             );
-            if enabled {
-                assert_eq!(reply["result"]["isError"], true);
-                assert!(
-                    reply["result"]["content"][0]["text"]
-                        .as_str()
-                        .unwrap()
-                        .contains("Confirm")
-                );
-            } else {
-                assert_eq!(reply["error"]["message"], "Unknown tool");
-            }
-        });
-    }
-}
-
-#[test]
-fn draft_preview_is_local_and_creation_requires_opt_in_and_confirmation() {
-    for enabled in [false, true] {
-        session(enabled, |send| {
-            let tools = send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
-            let tools = tools["result"]["tools"].as_array().unwrap();
-            let create = tools.iter().find(|t| t["name"] == "create_mnv6_draft");
-            assert_eq!(create.is_some(), enabled);
-            if let Some(tool) = create {
-                assert_eq!(tool["annotations"]["readOnlyHint"], false);
-            }
-            let form = json!({"year":2026,"quarter":1,"email":"test@example.invalid","phone":"dummy","month_1":1.25,"month_2":0,"month_3":0});
-            let preview = send(
-                json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"preview_mnv6_draft","arguments":form}}),
+            assert!(
+                result["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(expected)
             );
-            assert_eq!(preview["result"]["isError"], false);
-            assert!(!preview.to_string().contains("example.invalid"));
-            let id = &preview["result"]["structuredContent"]["preview_id"];
-            assert_eq!(id.is_string(), enabled);
-            for confirm in [false, true] {
-                let reply = send(
-                    json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"create_mnv6_draft","arguments":{"form":form,"preview_id":id,"confirm":confirm}}}),
-                );
-                if enabled {
-                    assert_eq!(reply["result"]["isError"], true);
-                    assert!(
-                        reply["result"]["content"][0]["text"]
-                            .as_str()
-                            .unwrap()
-                            .contains(if confirm { "VID_EDS_KEY" } else { "Confirm" })
-                    );
-                } else {
-                    assert_eq!(reply["error"]["message"], "Unknown tool");
-                }
-            }
-        });
-    }
+        }
+        for key in [
+            "POST /api/auth",
+            "DELETE /api/doc/{id}",
+            "POST /api/doc/newv1",
+            "GET /api/doc/{id}/submit",
+        ] {
+            let r = call("preview_action", json!({"operation":key,"input":{}}));
+            assert_eq!(r["result"]["isError"], true);
+        }
+    })
 }

@@ -12,7 +12,7 @@ fn command() -> Command {
     cmd.current_dir("tests")
         .arg("serve")
         .env("VID_EDS_KEY", "dummy")
-        .env("VID_EDS_ENABLE_DRAFTS", "true")
+        .env("VID_EDS_ENABLE_VALIDATION", "true")
         .env("VID_EDS_BIND", "127.0.0.1:0")
         .env_remove("VID_EDS_ACCESS_KEY")
         .env_remove("VID_EDS_PUBLIC_HOST");
@@ -81,7 +81,7 @@ fn authenticated_mcp_over_http() {
         "Origin: https://mcp.example.org\r\n",
         list,
     );
-    assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("list_documents"));
+    assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("list_operations"));
     assert!(
         send(
             addr,
@@ -91,13 +91,13 @@ fn authenticated_mcp_over_http() {
         )
         .starts_with("HTTP/1.1 202")
     );
-    let preview = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"preview_mnv6_draft","arguments":{"year":2026,"quarter":2,"email":"test@example.invalid","phone":"dummy","month_1":1,"month_2":2,"month_3":3}}}"#;
+    let preview = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"preview_action","arguments":{"operation":"GET /api/doc/{id}/validate","input":{"id":42}}}}"#;
     let reply = send(addr, ACCESS, "", preview);
     assert!(!reply.contains("example.invalid"));
     let preview: serde_json::Value =
         serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert!(preview["result"]["structuredContent"]["preview_id"].is_string());
-    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_document_content","arguments":{"id":0}}}"#;
+    let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute_read","arguments":{"operation":"local/content","input":{"id":0}}}}"#;
     let reply = send(addr, ACCESS, "", call);
     let response: serde_json::Value =
         serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();

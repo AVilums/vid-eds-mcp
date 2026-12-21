@@ -1,6 +1,6 @@
 mod attachments;
 mod drafts;
-pub use drafts::{MnV6, Previews};
+pub use drafts::Previews;
 mod validation;
 
 pub use attachments::Attachment;
@@ -287,6 +287,21 @@ fn omit_file_data(value: &mut serde_json::Value) {
 }
 
 impl Eds {
+    pub fn versioned_content(&self, code: &str, id: i32) -> Result<DocumentContent, Error> {
+        validate_document_id(id)?;
+        let mut content: serde_json::Value =
+            self.authenticated(&format!("doc/{code}/{id}"))?.json()?;
+        if !content.is_object() {
+            return Err(Error::InvalidResponse);
+        }
+        omit_file_data(&mut content);
+        Ok(DocumentContent {
+            id,
+            version: code.into(),
+            content,
+        })
+    }
+
     pub fn get_document_content(&self, id: i32) -> Result<DocumentContent, Error> {
         let (version, mut content) = self.document_form(id, DEFAULT_JSON_LIMIT)?;
         omit_file_data(&mut content);
@@ -300,7 +315,7 @@ impl Eds {
     fn document_form(&self, id: i32, limit: usize) -> Result<(String, serde_json::Value), Error> {
         let version = self.listed_document_version(id)?;
         let route = content_route(&version).ok_or(Error::InvalidInput(
-            "No supported EDS content route for this version. Use get_document for metadata and feedback.",
+            "No supported EDS content route for this version. Use GET /api/doc/{id} for metadata and feedback.",
         ))?;
         let content: serde_json::Value = self
             .authenticated(&format!("doc/{route}/{id}"))?

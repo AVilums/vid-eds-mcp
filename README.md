@@ -1,3 +1,35 @@
 # vid-eds-mcp
 
-work in progress
+A single Rust binary for Latvia’s VID EDS API. Supports MCP over stdio and authenticated HTTP.
+
+## Run
+
+Build with `cargo build --locked --profile dist`. Configure a private `.env` using `.env.example`. Set `VID_EDS_KEY` for taxpayer requests. Start `target/dist/vid-eds-mcp` for stdio or add `serve` for HTTP at `http://127.0.0.1:8081/mcp`. HTTP requires a separate bearer secret in `VID_EDS_ACCESS_KEY`. Keep the endpoint private.
+
+## Operation interface in 0.3.0
+
+Refresh your MCP client’s tool list after upgrading. The operation interface replaces the individual 0.2 tools. Use the exact method and path template, including literal braces. Pass IDs in `input`.
+
+| Tool | Example arguments |
+|---|---|
+| `list_operations` | `{"query":"budget","limit":10}` |
+| `get_operation` | `{"operation":"GET /api/doc/{id}"}` |
+| `execute_read` | `{"operation":"GET /api/doc/{id}","input":{"id":42}}` |
+| `preview_action` | `{"operation":"GET /api/doc/{id}/validate","input":{"id":42}}` |
+| `execute_action` | Requires the same operation and input, a single-use `preview_id` and explicit `confirm: true`. |
+
+Use `get_operation.input_schema` for the expected input. Read adapters retain English arguments. Use `local/content`, `local/attachments` and `local/attachment` for automatic version lookup and file handling. Version-specific reads use keys such as `GET /api/doc/mnv6/{id}`.
+
+The server fetches public Swagger 2 documentation from VID without credentials on demand and caches it until restart. A failed fetch can be retried. Known reads can run independently. Newly discovered routes have no automatic execution rights.
+
+## Drafts and validation
+
+Actions are disabled by default. Restart after changing flags. **The existing draft flag now covers multiple forms.** Review this setting before upgrading.
+
+- `VID_EDS_ENABLE_DRAFTS=true` permits original draft creation on approved routes that pass schema checks. Use VID property names. For example, preview `POST /api/doc/mnv6` with `{"Gads":2026,"Ceturksnis":1,"Epasts":"test@example.invalid","Talrunis":"00000000","R1_1":100,"R1_2":200,"R1_3":300}` as synthetic input.
+- `VID_EDS_ENABLE_VALIDATION=true` permits starting validation of a document. VID uses GET for this action.
+- Either flag exposes `execute_action`. Each permission is checked independently. Submission, deletion and authentication lifecycle operations are unavailable.
+
+Review the full input, amounts and taxpayer context before confirming. The preview is redacted. A successful local check cannot establish tax correctness or VID acceptance. Missing required property definitions appear in `unresolved_required` and prevent execution. One-use IDs expire after ten minutes, restart or eviction from the 64-entry cache. Never automatically repeat an action. If creation is uncertain, check `GET /api/doc` first.
+
+Both transports limit incoming messages to 1 MiB, including base64 attachments and MCP framing. Keep credentials, taxpayer data and file contents out of logs.

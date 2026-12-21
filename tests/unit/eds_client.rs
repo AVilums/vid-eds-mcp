@@ -14,6 +14,32 @@ fn confirmed_draft_round_trip() {
     peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let server = std::thread::spawn(move || {
         let mut reader = BufReader::new(peer);
+        let spec=json!({"swagger":"2.0","paths":{"/api/doc/mnv6":{"post":{
+          "parameters":[{"in":"body","required":true,"schema":{"$ref":"#/definitions/MNv6.MNv6Model"}}],
+          "responses":{"201":{"schema":{"type":"integer"}}}
+        }}},"definitions":{"MNv6.MNv6Model":{"type":"object","required":["Gads","Epasts","Talrunis"],"properties":{
+          "Gads":{"type":"integer"},"Epasts":{"type":"string"},"Talrunis":{"type":"string"},
+          "Ceturksnis":{"type":"integer"},"R1_1":{"type":"number"},"R1_2":{"type":"number"},"R1_3":{"type":"number"}
+        }}}}).to_string();
+        let public: Vec<_> = reader
+            .by_ref()
+            .lines()
+            .map(Result::unwrap)
+            .take_while(|l| !l.is_empty())
+            .collect();
+        assert_eq!(public[0], "GET /api/help/docs/default HTTP/1.1");
+        assert!(
+            !public
+                .iter()
+                .any(|l| l.to_lowercase().starts_with("authorization:"))
+        );
+        write!(
+            reader.get_mut(),
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}",
+            spec.len(),
+            spec
+        )
+        .unwrap();
         let mut headers = reader.by_ref().lines().map(Result::unwrap);
         assert_eq!(headers.next().unwrap(), "POST /api/doc/mnv6 HTTP/1.1");
         let headers: Vec<_> = headers.take_while(|line| !line.is_empty()).collect();
@@ -46,17 +72,150 @@ fn confirmed_draft_round_trip() {
         },
         http: Client::loopback(tcp),
         previews: Previews::default(),
+        catalog: Mutex::default(),
     };
-    let form = || {
-        serde_json::from_value(json!({"year":2026,"quarter":3,"email":"test@example.invalid","phone":"dummy","month_1":1.25,"month_2":2,"month_3":3})).unwrap()
-    };
-    let preview = serde_json::to_value(eds.preview_mnv6_draft(form()).unwrap()).unwrap();
+    let form = json!({"Gads":2026,"Ceturksnis":3,"Epasts":"test@example.invalid","Talrunis":"dummy","R1_1":1.25,"R1_2":2,"R1_3":3});
+    let op = "POST /api/doc/mnv6";
+    let preview = eds.preview_action(op, &form).unwrap();
+    assert!(!preview.to_string().contains("example.invalid"));
     let id = preview["preview_id"].as_str().unwrap();
-    let draft = eds.create_mnv6_draft(form(), id).unwrap();
-    assert_eq!(serde_json::to_value(draft).unwrap(), json!({"id":42}));
-    assert!(matches!(
-        eds.create_mnv6_draft(form(), id),
-        Err(Error::InvalidInput(_))
+    let mut changed = form.clone();
+    changed["R1_1"] = json!(1.26);
+    assert!(eds.execute_action(op, &changed, id, true).is_err());
+    assert!(eds.execute_action(op, &form, id, false).is_err());
+    let draft = eds.execute_action(op, &form, id, true).unwrap();
+    assert_eq!(draft, json!({"operation":op,"id":42}));
+    assert!(eds.execute_action(op, &form, id, true).is_err());
+    server.join().unwrap();
+}
+
+#[test]
+fn missing_required_property_disables_creation_even_with_a_token() {
+    let spec = json!({"swagger":"2.0","paths":{"/api/doc/mmkv1":{"post":{
+        "parameters":[{"in":"body","required":true,"schema":{"$ref":"#/definitions/MMKv1.Model"}}],
+        "responses":{"201":{"schema":{"type":"integer"}}}
+    }}},"definitions":{"MMKv1.Model":{"type":"object","required":["Absent"],"properties":{"Gads":{"type":"integer"}}}}});
+    let eds = Eds::new(Settings {
+        drafts_enabled: true,
+        ..Settings::default()
+    });
+    *eds.catalog.lock().unwrap() = Some(Arc::new(
+        Catalog::parse(spec.to_string().as_bytes()).unwrap(),
     ));
+    let op = "POST /api/doc/mmkv1";
+    let input = json!({"Gads":2026});
+    let preview = eds.preview_action(op, &input).unwrap();
+    assert_eq!(preview["enabled"], false);
+    assert!(preview["preview_id"].is_null());
+    assert_eq!(
+        preview["unresolved_required"],
+        json!(["MMKv1.Model.Absent"])
+    );
+    assert!(
+        matches!(eds.execute_action(op,&input,"fake",true),Err(Error::InvalidInput(message)) if message.contains("definitions"))
+    );
+}
+
+#[test]
+#[ignore = "uses the local, untracked VID Swagger snapshot"]
+fn audit_snapshot() {
+    let spec = std::fs::read("docs/swagger.json").unwrap();
+    let catalog = Arc::new(Catalog::parse(&spec).unwrap());
+    let eds = Eds::new(Settings {
+        drafts_enabled: true,
+        ..Settings::default()
+    });
+    *eds.catalog.lock().unwrap() = Some(catalog.clone());
+    let mut total = 0;
+    let mut blocked = Vec::new();
+    for op in catalog
+        .operations
+        .keys()
+        .filter(|op| op.starts_with("POST /api/doc/"))
+    {
+        let schema = crate::eds::forms::draft_schema(&catalog, op)
+            .unwrap_or_else(|_| panic!("unsupported schema {op}"));
+        let root = &schema["definitions"][schema["$ref"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches("#/definitions/")];
+        let mut data = json!({});
+        for k in root["required"].as_array().into_iter().flatten() {
+            let name = k.as_str().unwrap();
+            let prop = &root["properties"][name];
+            data[name] = match name {
+                "Epasts" => json!("test@example.invalid"),
+                "TransportRegNum" => json!("AB123"),
+                "VaditajaRegNum" => json!("TV-12345"),
+                _ => match prop["type"].as_str().unwrap() {
+                    "string" => prop["enum"].get(0).cloned().unwrap_or(json!("1")),
+                    "integer" => prop.get("minimum").cloned().unwrap_or(json!(2026)),
+                    "number" => json!(1),
+                    "array" => json!([]),
+                    "boolean" => json!(true),
+                    _ => panic!("unsupported synthetic input {op} {name}"),
+                },
+            };
+        }
+        if op.ends_with("/asprv1") {
+            data["PiegadesDokumentaNumurs"] = json!(1)
+        }
+        let result = eds
+            .preview_action(op, &data)
+            .unwrap_or_else(|e| panic!("{op} {e}"));
+        if !result["enabled"].as_bool().unwrap() {
+            assert!(result["preview_id"].is_null());
+            blocked.push(op);
+        } else {
+            assert!(result["preview_id"].is_string())
+        }
+        total += 1;
+    }
+    eprintln!("{total} previews, {} blocked: {blocked:?}", blocked.len());
+    assert_eq!(total, 73);
+}
+
+#[test]
+fn discovery_retries_after_invalid_json_and_shares_success() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (peer, _) = listener.accept().unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut reader = BufReader::new(peer);
+        for body in [
+            "invalid",
+            r#"{"swagger":"2.0","paths":{"/api/doc":{"get":{}}},"definitions":{}}"#,
+        ] {
+            let headers: Vec<_> = reader
+                .by_ref()
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|l| !l.is_empty())
+                .collect();
+            assert_eq!(headers[0], "GET /api/help/docs/default HTTP/1.1");
+            assert!(
+                !headers
+                    .iter()
+                    .any(|h| h.to_lowercase().starts_with("authorization:"))
+            );
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let eds = Eds {
+        http: Client::loopback(tcp),
+        ..Eds::new(Settings::default())
+    };
+    assert!(matches!(eds.catalog(), Err(Error::Swagger)));
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| eds.catalog().unwrap());
+        let second = scope.spawn(|| eds.catalog().unwrap());
+        assert!(Arc::ptr_eq(&first.join().unwrap(), &second.join().unwrap()));
+    });
     server.join().unwrap();
 }

@@ -1,4 +1,4 @@
-use super::inputs::{Empty, ListPositions, ReportDate, ValidateDocument};
+use super::inputs::{Empty, ListPositions, ReportDate};
 use crate::eds::{Attachment, Eds, Error};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -29,18 +29,6 @@ pub(super) fn resource_result(mut file: Attachment) -> Result<Value, Error> {
     Ok(result)
 }
 
-pub(super) fn validate_document(
-    eds: &Eds,
-    input: ValidateDocument,
-) -> Result<impl Serialize, Error> {
-    if !input.confirm {
-        return Err(Error::InvalidInput(
-            "Confirm validation for this document before proceeding",
-        ));
-    }
-    eds.validate_document(input.id)
-}
-
 pub(super) fn list_official_positions(
     eds: &Eds,
     input: ListPositions,
@@ -65,16 +53,4 @@ pub(super) fn get_budget_payment_status(
     let date = input.date;
     let report = eds.get_budget_payment_status(&date)?;
     Ok(DatedReport { date, report })
-}
-
-pub(super) fn create_mnv6_draft(
-    eds: &Eds,
-    input: super::inputs::CreateMnV6Draft,
-) -> Result<impl Serialize, Error> {
-    if !input.confirm {
-        return Err(Error::InvalidInput(
-            "Confirm creation of the reviewed draft before proceeding",
-        ));
-    }
-    eds.create_mnv6_draft(input.form, &input.preview_id)
 }

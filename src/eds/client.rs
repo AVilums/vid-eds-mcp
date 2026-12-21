@@ -1,16 +1,19 @@
 use super::Error;
 use super::endpoints::documents::Previews;
+use crate::swagger::Catalog;
 use crate::{
     config::Settings,
     http::{Client, Reply},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use std::io;
+use std::sync::{Arc, Mutex};
 
 pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
 pub(super) const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
 
 pub struct Eds {
+    catalog: Mutex<Option<Arc<Catalog>>>,
     pub(super) previews: Previews,
     http: Client,
     settings: Settings,
@@ -19,6 +22,7 @@ pub struct Eds {
 impl Eds {
     pub fn new(settings: Settings) -> Self {
         Self {
+            catalog: Mutex::default(),
             previews: Previews::default(),
             http: Client::new("eds.vid.gov.lv"),
             settings,
@@ -93,6 +97,25 @@ impl EdsRequest<'_> {
             200..=299 => Ok(reply),
             code => Err(Error::Status(code)),
         }
+    }
+}
+
+impl Eds {
+    pub fn catalog(&self) -> Result<Arc<Catalog>, Error> {
+        let mut cache = self.catalog.lock().map_err(|_| Error::Swagger)?;
+        if let Some(catalog) = cache.as_ref() {
+            return Ok(Arc::clone(catalog));
+        }
+        let reply = self
+            .http
+            .send("/api/help/docs/default", None, None, 4 * 1024 * 1024)
+            .map_err(|_| Error::Swagger)?;
+        if reply.status != 200 {
+            return Err(Error::Swagger);
+        }
+        let catalog = Arc::new(Catalog::parse(&reply.body).ok_or(Error::Swagger)?);
+        *cache = Some(Arc::clone(&catalog));
+        Ok(catalog)
     }
 }
 

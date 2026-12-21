@@ -1,6 +1,6 @@
 [package]
 name = "vid-eds-mcp"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
@@ -16,6 +16,7 @@ serde_json = { version = "1", features = ["arbitrary_precision"] }
 dotenvy = "0.15"
 base64 = "0.22"
 ring = "0.17"
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
 
 [profile.release]
 strip = true

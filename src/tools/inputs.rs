@@ -25,16 +25,6 @@ pub(super) struct GetAttachment {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ValidateDocument {
-    /// EDS document ID reviewed by the user.
-    #[schemars(range(min = 1))]
-    pub(super) id: i32,
-    /// Set true only when the user explicitly requested validation of this ID.
-    pub(super) confirm: bool,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ListPositions {
     /// Case-insensitive substring of the Latvian title or code.
     pub(super) query: Option<String>,
@@ -59,15 +49,4 @@ pub(super) struct Period {
     pub(super) period_from: String,
     /// End date in YYYY-MM-DD format.
     pub(super) period_until: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(super) struct CreateMnV6Draft {
-    /// Exact arguments used for preview_mnv6_draft.
-    pub(super) form: crate::eds::MnV6,
-    /// Single-use ID returned by preview_mnv6_draft on this server.
-    pub(super) preview_id: String,
-    /// True only after explicit user approval of this draft.
-    pub(super) confirm: bool,
 }

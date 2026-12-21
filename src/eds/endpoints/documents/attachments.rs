@@ -46,7 +46,7 @@ impl Eds {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         {
             return Err(Error::InvalidInput(
-                "Use an attachment_id from list_document_attachments",
+                "Use an attachment_id from local/attachments",
             ));
         }
         self.list_document_attachments(id)?.select(attachment_id)
