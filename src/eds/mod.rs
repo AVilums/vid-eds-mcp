@@ -43,6 +43,7 @@ pub enum Error {
     MissingKey,
     Request,
     Status(u16),
+    RateLimited(Option<u64>),
     InvalidResponse,
     TooLarge,
 }
@@ -61,6 +62,14 @@ impl std::fmt::Display for Error {
             ),
             Self::MissingKey => f.write_str("Configure VID_EDS_KEY with a valid EDS bearer token"),
             Self::Request => f.write_str("EDS request failed"),
+            Self::RateLimited(delay) => {
+                f.write_str("EDS rate limit reached (HTTP 429). ")?;
+                match delay {
+                    Some(1) => f.write_str("Wait 1 second before retrying."),
+                    Some(seconds) => write!(f, "Wait {seconds} seconds before retrying."),
+                    None => f.write_str("Try again later."),
+                }
+            }
             Self::Status(401) => f.write_str("EDS returned HTTP 401. Check that the bearer token in VID_EDS_KEY is valid and has not expired."),
             Self::Status(403) => f.write_str("EDS returned HTTP 403. Check your EDS permissions for this operation."),
             Self::Status(code) => write!(f, "EDS returned HTTP {code}"),

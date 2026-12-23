@@ -191,7 +191,7 @@ fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
             .filter(|id| *id > 0)
             .ok_or(Error::DraftUnknown),
         Err(Error::Status(409)) => Err(Error::DraftConflict),
-        Err(Error::Status(code @ (400 | 401 | 403 | 429))) => Err(Error::Status(code)),
+        Err(e @ (Error::Status(400 | 401 | 403) | Error::RateLimited(_))) => Err(e),
         _ => Err(Error::DraftUnknown),
     }
 }
@@ -254,7 +254,7 @@ impl Eds {
         let request = self.authenticated(&format!("doc/{id}/validate"))?;
         match request.send(64 * 1024) {
             Ok(reply) if reply.status == 202 => {}
-            Err(Error::Status(code @ 400..=499)) => return Err(Error::Status(code)),
+            Err(e @ (Error::Status(400..=499) | Error::RateLimited(_))) => return Err(e),
             _ => return Err(Error::ValidationUnknown),
         }
 
@@ -356,8 +356,8 @@ impl Eds {
                 return Ok(json!({"operation":DELETE,"id":id,"deleted":true}));
             }
             Ok(r) if route == Route::Submit && r.status == 202 => (),
-            Err(Error::Status(code @ (400 | 401 | 403 | 404 | 409 | 429))) => {
-                return Err(Error::Status(code));
+            Err(e @ (Error::Status(400 | 401 | 403 | 404 | 409) | Error::RateLimited(_))) => {
+                return Err(e);
             }
             _ => return Err(Error::LifecycleUnknown),
         }

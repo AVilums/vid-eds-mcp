@@ -517,3 +517,45 @@ fn status_errors_give_safe_access_guidance() {
     }
     server.join().unwrap();
 }
+
+#[test]
+fn rate_limits_preserve_only_unambiguous_delays() {
+    let (http, server) = loopback(|mut peer| {
+        for (request, headers) in [
+            (DISCOVERY, "rEtRy-AfTeR: 60\r\n"),
+            ("GET /api/doc/states", "Retry-After: 1\r\n"),
+            ("GET /api/doc/states", ""),
+            ("GET /api/doc/states", "Retry-After: private\r\n"),
+            (
+                "GET /api/doc/states",
+                "Retry-After: 2\r\nRetry-After: 3\r\n",
+            ),
+        ] {
+            peer.expect(request, None);
+            write!(
+                peer.0.get_mut(),
+                "HTTP/1.1 429 Too Many Requests\r\n{headers}Content-Length: 7\r\n\r\nprivate"
+            )
+            .unwrap();
+        }
+    });
+    let eds = Eds {
+        http,
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            ..Settings::default()
+        })
+    };
+    assert!(matches!(eds.catalog(), Err(Error::RateLimited(Some(60)))));
+    assert_eq!(
+        eds.document_state_count().unwrap_err().to_string(),
+        "EDS rate limit reached (HTTP 429). Wait 1 second before retrying."
+    );
+    for _ in 0..3 {
+        assert_eq!(
+            eds.document_state_count().unwrap_err().to_string(),
+            "EDS rate limit reached (HTTP 429). Try again later."
+        );
+    }
+    server.join().unwrap();
+}

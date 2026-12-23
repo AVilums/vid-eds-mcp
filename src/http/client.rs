@@ -24,6 +24,7 @@ const CONNECT_ATTEMPT: Duration = Duration::from_secs(5);
 /// A finished HTTP exchange.
 pub struct Reply {
     pub status: u16,
+    pub retry_after_secs: Option<u64>,
     pub body: Vec<u8>,
 }
 
@@ -211,11 +212,30 @@ fn exchange(
         }
         (body, false)
     };
-    let reply = Reply { status, body };
+    let mut delays = head.values("retry-after");
+    let retry_after_secs = match (status, delays.next(), delays.next()) {
+        (429, Some(value), None) => retry_after(value, std::time::SystemTime::now()),
+        _ => None,
+    };
+    let reply = Reply {
+        status,
+        body,
+        retry_after_secs,
+    };
     Ok((
         reply,
         framed && head.start.starts_with("HTTP/1.1 ") && !head.has_token("connection", "close"),
     ))
+}
+
+fn retry_after(value: &str, now: std::time::SystemTime) -> Option<u64> {
+    if value.bytes().all(|b| b.is_ascii_digit()) {
+        return value.parse().ok();
+    }
+    let date = chrono::NaiveDateTime::parse_from_str(value, "%a, %d %b %Y %H:%M:%S GMT").ok()?;
+    let now = now.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let deadline = u64::try_from(date.and_utc().timestamp()).ok()?;
+    deadline.checked_sub(now)
 }
 
 #[cfg(test)]

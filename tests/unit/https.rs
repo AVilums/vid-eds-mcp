@@ -88,3 +88,19 @@ fn response_framing_distinguishes_empty_from_close_delimited() {
         assert!(response(wire).is_err());
     }
 }
+
+#[test]
+fn retry_after_accepts_seconds_and_http_dates() {
+    let now = std::time::UNIX_EPOCH + Duration::from_secs(10);
+    assert_eq!(retry_after("0", now), Some(0));
+    assert_eq!(retry_after("Thu, 01 Jan 1970 00:01:00 GMT", now), Some(50));
+    for value in [
+        "",
+        "+1",
+        "-1",
+        "18446744073709551616",
+        "Thu, 01 Jan 1970 00:00:01 GMT",
+    ] {
+        assert_eq!(retry_after(value, now), None);
+    }
+}
