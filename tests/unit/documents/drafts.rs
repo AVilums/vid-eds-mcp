@@ -4,6 +4,7 @@ fn only_created_with_positive_integer_id_is_success() {
     let result = |status, body: &str| {
         draft_result(Ok(Reply {
             status,
+            retry_after_secs: None,
             body: body.as_bytes().to_vec(),
         }))
     };
@@ -18,7 +19,11 @@ fn only_created_with_positive_integer_id_is_success() {
     ] {
         assert!(matches!(result(status, body), Err(Error::DraftUnknown)));
     }
-    for code in [400, 401, 403, 429] {
+    assert!(matches!(
+        draft_result(Err(Error::RateLimited(Some(60)))),
+        Err(Error::RateLimited(Some(60)))
+    ));
+    for code in [400, 401, 403] {
         assert!(matches!(draft_result(Err(Error::Status(code))),Err(Error::Status(n)) if n==code));
     }
     assert!(matches!(

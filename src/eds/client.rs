@@ -71,6 +71,7 @@ impl EdsRequest<'_> {
             })?;
         match reply.status {
             200..=299 => Ok(reply),
+            429 => Err(Error::RateLimited(reply.retry_after_secs)),
             code => Err(Error::Status(code)),
         }
     }
@@ -86,6 +87,9 @@ impl Eds {
             .http
             .send("/api/help/docs/default", None, Method::Get, 4 * 1024 * 1024)
             .map_err(|_| Error::Swagger)?;
+        if reply.status == 429 {
+            return Err(Error::RateLimited(reply.retry_after_secs));
+        }
         if reply.status != 200 {
             return Err(Error::Swagger);
         }
