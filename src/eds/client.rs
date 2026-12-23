@@ -8,6 +8,17 @@ use std::{io, sync::Arc};
 
 pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
 
+fn transport_error(kind: io::ErrorKind, fallback: Error) -> Error {
+    use io::ErrorKind::*;
+    match kind {
+        TimedOut | WouldBlock => Error::Timeout,
+        ConnectionRefused | ConnectionReset | ConnectionAborted | NotConnected | BrokenPipe
+        | NetworkUnreachable | HostUnreachable | NetworkDown => Error::Connection,
+        FileTooLarge => Error::TooLarge,
+        _ => fallback,
+    }
+}
+
 impl Eds {
     pub(super) fn authenticated(&self, path: &str) -> Result<EdsRequest<'_>, Error> {
         let key = self
@@ -65,10 +76,7 @@ impl EdsRequest<'_> {
         let reply = self
             .http
             .send(&self.path, Some(self.key), method, limit)
-            .map_err(|e| match e.kind() {
-                io::ErrorKind::FileTooLarge => Error::TooLarge,
-                _ => Error::Request,
-            })?;
+            .map_err(|e| transport_error(e.kind(), Error::Request))?;
         match reply.status {
             200..=299 => Ok(reply),
             429 => Err(Error::RateLimited(reply.retry_after_secs)),
@@ -86,7 +94,7 @@ impl Eds {
         let reply = self
             .http
             .send("/api/help/docs/default", None, Method::Get, 4 * 1024 * 1024)
-            .map_err(|_| Error::Swagger)?;
+            .map_err(|e| transport_error(e.kind(), Error::Swagger))?;
         if reply.status == 429 {
             return Err(Error::RateLimited(reply.retry_after_secs));
         }
