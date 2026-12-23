@@ -42,6 +42,8 @@ pub enum Error {
     LifecycleUnknown,
     MissingKey,
     Request,
+    Timeout,
+    Connection,
     Status(u16),
     RateLimited(Option<u64>),
     InvalidResponse,
@@ -61,6 +63,8 @@ impl std::fmt::Display for Error {
                 "Validation outcome unknown. Check execute_read GET /api/doc/{id} before requesting validation again",
             ),
             Self::MissingKey => f.write_str("Configure VID_EDS_KEY with a valid EDS bearer token"),
+            Self::Timeout => f.write_str("EDS request timed out. Check network connectivity and EDS availability."),
+            Self::Connection => f.write_str("Could not establish or maintain a connection to EDS. Check network access to eds.vid.gov.lv."),
             Self::Request => f.write_str("EDS request failed"),
             Self::RateLimited(delay) => {
                 f.write_str("EDS rate limit reached (HTTP 429). ")?;

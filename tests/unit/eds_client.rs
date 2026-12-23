@@ -559,3 +559,37 @@ fn rate_limits_preserve_only_unambiguous_delays() {
     }
     server.join().unwrap();
 }
+
+#[test]
+fn transport_diagnostics_preserve_unrelated_errors() {
+    use io::ErrorKind::*;
+    for kind in [TimedOut, WouldBlock] {
+        assert!(matches!(
+            transport_error(kind, Error::Swagger),
+            Error::Timeout
+        ));
+    }
+    for kind in [
+        ConnectionRefused,
+        ConnectionReset,
+        BrokenPipe,
+        NetworkUnreachable,
+    ] {
+        assert!(matches!(
+            transport_error(kind, Error::Request),
+            Error::Connection
+        ));
+    }
+    assert!(matches!(
+        transport_error(FileTooLarge, Error::Request),
+        Error::TooLarge
+    ));
+    assert!(matches!(
+        transport_error(InvalidData, Error::Swagger),
+        Error::Swagger
+    ));
+    assert!(matches!(
+        transport_error(InvalidInput, Error::Request),
+        Error::Request
+    ));
+}

@@ -30,7 +30,13 @@ fn only_created_with_positive_integer_id_is_success() {
         draft_result(Err(Error::Status(409))),
         Err(Error::DraftConflict)
     ));
-    for err in [Error::Request, Error::TooLarge, Error::Status(500)] {
+    for err in [
+        Error::Timeout,
+        Error::Connection,
+        Error::Request,
+        Error::TooLarge,
+        Error::Status(500),
+    ] {
         assert!(matches!(draft_result(Err(err)), Err(Error::DraftUnknown)));
     }
 }
