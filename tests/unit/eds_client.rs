@@ -485,3 +485,35 @@ fn stale_reviews_are_consumed_without_sending() {
             .contains("changed")
     );
 }
+
+#[test]
+fn status_errors_give_safe_access_guidance() {
+    let (http, server) = loopback(|mut peer| {
+        for code in [401, 403, 500] {
+            peer.expect("GET /api/doc/states", None);
+            peer.reply(code, "private response");
+        }
+    });
+    let eds = Eds {
+        http,
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            ..Settings::default()
+        })
+    };
+    for (code, hint) in [
+        (401, "VID_EDS_KEY"),
+        (403, "permissions"),
+        (500, "HTTP 500"),
+    ] {
+        let message = eds.document_state_count().unwrap_err().to_string();
+        assert!(message.starts_with(&format!("EDS returned HTTP {code}")));
+        if code == 500 {
+            assert_eq!(message, "EDS returned HTTP 500");
+        } else {
+            assert!(message.contains(hint));
+        }
+        assert!(!message.contains("private") && !message.contains("dummy"));
+    }
+    server.join().unwrap();
+}

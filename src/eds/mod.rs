@@ -61,6 +61,8 @@ impl std::fmt::Display for Error {
             ),
             Self::MissingKey => f.write_str("Configure VID_EDS_KEY with a valid EDS bearer token"),
             Self::Request => f.write_str("EDS request failed"),
+            Self::Status(401) => f.write_str("EDS returned HTTP 401. Check that the bearer token in VID_EDS_KEY is valid and has not expired."),
+            Self::Status(403) => f.write_str("EDS returned HTTP 403. Check your EDS permissions for this operation."),
             Self::Status(code) => write!(f, "EDS returned HTTP {code}"),
             Self::InvalidResponse => f.write_str("Unexpected EDS response format"),
             Self::TooLarge => f.write_str("EDS response exceeded the size limit"),
