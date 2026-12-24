@@ -142,3 +142,53 @@ fn single_use_confirmation_and_independent_action_policy() {
         }
     })
 }
+
+#[test]
+fn stdio_limits_payloads_and_recovers_after_oversized_messages() {
+    const LIMIT: usize = 1024 * 1024;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vid-eds-mcp"))
+        .current_dir("tests")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    for (id, size, ending) in [
+        (1, LIMIT, "\n"),
+        (2, LIMIT, "\r\n"),
+        (3, LIMIT + 1, "\n"),
+        (4, LIMIT * 2, "\r\n"),
+        (5, 64, "\n"),
+        (6, LIMIT, ""),
+    ] {
+        let ping = json!({"jsonrpc":"2.0","id":id,"method":"ping"}).to_string();
+        let mut payload = ping.into_bytes();
+        payload.resize(size, b' ');
+        // Even a valid request in the discarded tail must never be dispatched.
+        if size > LIMIT + 2 {
+            payload.extend_from_slice(br#"{"jsonrpc":"2.0","id":99,"method":"ping"}"#);
+        }
+        payload.extend_from_slice(ending.as_bytes());
+        input.write_all(&payload).unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let mut ids = Vec::new();
+    let mut rejected = 0;
+    for line in output.stdout.lines() {
+        let response: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        if response["id"].is_null() {
+            assert_eq!(response["error"]["code"], -32000);
+            assert_eq!(response["error"]["message"], "MCP message exceeds 1 MiB");
+            rejected += 1;
+        } else {
+            assert_eq!(response["result"], json!({}));
+            ids.push(response["id"].as_u64().unwrap());
+        }
+    }
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2, 5, 6]);
+    assert_eq!(rejected, 2);
+}
