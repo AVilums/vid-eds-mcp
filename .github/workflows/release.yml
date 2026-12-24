@@ -27,25 +27,36 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { os: macos-15, target: aarch64-apple-darwin }
-          - { os: macos-15, target: x86_64-apple-darwin }
+          - os: ubuntu-24.04
+            targets: [x86_64-unknown-linux-gnu]
+          - os: windows-latest
+            targets: [x86_64-pc-windows-msvc]
+          - os: macos-15
+            targets: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
-      - run: cargo build --locked --profile dist --target ${{ matrix.target }}
-      - if: runner.os != 'Windows'
-        run: tar -czf vid-eds-mcp-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/dist vid-eds-mcp
-      - if: runner.os == 'Windows'
-        run: Compress-Archive target/${{ matrix.target }}/dist/vid-eds-mcp.exe vid-eds-mcp-${{ matrix.target }}.zip
+          targets: ${{ join(matrix.targets, ',') }}
+      - run: cargo build --locked --profile dist --target ${{ join(matrix.targets, ' --target ') }}
+      - name: Package Unix binaries
+        if: runner.os != 'Windows'
+        env:
+          TARGETS: ${{ join(matrix.targets, ' ') }}
+        run: |
+          for target in $TARGETS; do
+            tar -czf "vid-eds-mcp-$target.tar.gz" -C "target/$target/dist" vid-eds-mcp
+          done
+      - name: Package Windows binary
+        if: runner.os == 'Windows'
+        run: Compress-Archive target/${{ matrix.targets[0] }}/dist/vid-eds-mcp.exe vid-eds-mcp-${{ matrix.targets[0] }}.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
-          path: vid-eds-mcp-${{ matrix.target }}.*
+          name: ${{ matrix.os }}
+          path: |
+            vid-eds-mcp-*.tar.gz
+            vid-eds-mcp-*.zip
           if-no-files-found: error
 
   release:
