@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 
 const FORM_LIMIT: usize = 8 * 1024 * 1024;
 
-// Document metadata and version lookup are also used by local helpers.
 fn validate_document_id(id: i32) -> Result<(), Error> {
     if id <= 0 {
         return Err(Error::InvalidInput("Document ID must be positive"));
@@ -49,6 +48,26 @@ impl Eds {
             .filter(|v| !v.trim().is_empty())
             .ok_or(Error::InvalidResponse)
     }
+
+    pub fn get_document_content(&self, id: i32) -> Result<Value, Error> {
+        let (version, request) = self.listed_form_request(id)?;
+        let mut result = json!({"id":id,"version":version});
+        result["content"] = request.content()?;
+        Ok(result)
+    }
+
+    pub(super) fn listed_form_request(&self, id: i32) -> Result<(String, EdsRequest<'_>), Error> {
+        let version = self.listed_document_version(id)?;
+        let code = content_route(&version).ok_or(Error::InvalidInput(
+            "No supported EDS content route for this version. Use GET /api/doc/{id} for metadata and feedback.",
+        ))?;
+        Ok((version, self.form_request(id, &code)?))
+    }
+
+    pub(super) fn form_request(&self, id: i32, code: &str) -> Result<EdsRequest<'_>, Error> {
+        validate_document_id(id)?;
+        self.authenticated(&format!("doc/{code}/{id}"))
+    }
 }
 
 // Only derive a single versioned form segment. EDS also uses GET for actions.
@@ -71,28 +90,6 @@ fn omit_file_data(value: &mut Value) {
         }
         Value::Array(items) => items.iter_mut().for_each(omit_file_data),
         _ => {}
-    }
-}
-
-impl Eds {
-    pub fn get_document_content(&self, id: i32) -> Result<Value, Error> {
-        let (version, request) = self.listed_form_request(id)?;
-        let mut result = json!({"id":id,"version":version});
-        result["content"] = request.content()?;
-        Ok(result)
-    }
-
-    pub(super) fn listed_form_request(&self, id: i32) -> Result<(String, EdsRequest<'_>), Error> {
-        let version = self.listed_document_version(id)?;
-        let code = content_route(&version).ok_or(Error::InvalidInput(
-            "No supported EDS content route for this version. Use GET /api/doc/{id} for metadata and feedback.",
-        ))?;
-        Ok((version, self.form_request(id, &code)?))
-    }
-
-    pub(super) fn form_request(&self, id: i32, code: &str) -> Result<EdsRequest<'_>, Error> {
-        validate_document_id(id)?;
-        self.authenticated(&format!("doc/{code}/{id}"))
     }
 }
 

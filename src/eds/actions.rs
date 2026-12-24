@@ -27,7 +27,11 @@ impl Eds {
     }
 
     fn checked_document_id(&self, route: Route<'_>, data: &Value) -> Result<i32, Error> {
-        let id = document_id(data)?;
+        let id = data["id"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
+            .ok_or(Error::InvalidInput("Expected only a positive document id"))?;
         if route.action_enabled(self) {
             let schema = route.document_action_schema(self.catalog()?.as_ref())?;
             crate::swagger::validate(&schema, data).map_err(Error::Schema)?;
@@ -51,12 +55,12 @@ impl Eds {
             }
             _ => return Err(Error::InvalidInput("Unsupported action")),
         };
-        let id = enabled
-            .then(|| {
-                self.previews
-                    .issue(binding(operation, &data.to_string()), state)
-            })
-            .transpose()?;
+        let id = if enabled {
+            let hash = binding(operation, &data.to_string());
+            Some(self.previews.issue(hash, state)?)
+        } else {
+            None
+        };
         let mut result = json!({
             "operation":operation,
             "enabled":enabled,
@@ -118,14 +122,6 @@ fn binding(operation: &str, body: &str) -> Digest {
     hash.update(b"\n");
     hash.update(body.as_bytes());
     hash.finish()
-}
-
-fn document_id(data: &Value) -> Result<i32, Error> {
-    data["id"]
-        .as_i64()
-        .and_then(|n| i32::try_from(n).ok())
-        .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
-        .ok_or(Error::InvalidInput("Expected only a positive document id"))
 }
 
 const PREVIEW_TTL: Duration = Duration::from_secs(600);
@@ -324,12 +320,9 @@ impl Eds {
         let mut hash = digest::Context::new(&SHA256);
         hash.update(details.to_string().as_bytes());
         hash.update(form.to_string().as_bytes());
-        for key in ["SanemtasAtbildes", "Papildinformacija"] {
-            details
-                .as_object_mut()
-                .ok_or(Error::InvalidResponse)?
-                .remove(key);
-        }
+        let fields = details.as_object_mut().ok_or(Error::InvalidResponse)?;
+        fields.remove("SanemtasAtbildes");
+        fields.remove("Papildinformacija");
         Ok((details, hash.finish()))
     }
 

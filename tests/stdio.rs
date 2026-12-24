@@ -60,11 +60,22 @@ fn universal_tools_and_read_policy() {
                 json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":args}}),
             )
         };
-        let schema = call("get_operation", json!({"operation":"local/content"}));
-        assert_eq!(
-            schema["result"]["structuredContent"]["input_schema"]["properties"]["id"]["minimum"],
-            1
-        );
+        for op in ["local/content", "local/attachments", "local/attachment"] {
+            let reply = call("get_operation", json!({"operation":op}));
+            let helper = &reply["result"]["structuredContent"];
+            assert_eq!(helper["operation"], op);
+            assert_eq!(helper["access"], "read");
+            assert_eq!(helper["enabled"], true);
+            let schema = &helper["input_schema"];
+            assert_eq!(schema["properties"]["id"]["minimum"], 1);
+            assert_eq!(schema["additionalProperties"], false);
+            let required = schema["required"].as_array().unwrap();
+            assert!(required.contains(&json!("id")));
+            assert_eq!(
+                required.contains(&json!("attachment_id")),
+                op == "local/attachment"
+            );
+        }
         for (op, input, reason) in [
             ("local/content", json!({"id":0}), "positive"),
             ("local/content", json!({"id":42}), "VID_EDS_KEY"),
