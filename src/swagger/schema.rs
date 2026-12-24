@@ -1,6 +1,6 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{cmp::Ordering, collections::HashMap};
 
 /// Return a schema-owned path, never caller-supplied values or unknown field names.
 pub fn validate(root: &Value, input: &Value) -> Result<(), String> {
@@ -106,14 +106,18 @@ impl<'a> Validator<'a> {
                         return Err(error("expected int32"));
                     }
                 }
-                let n = value
-                    .as_f64()
-                    .filter(|v| v.is_finite())
-                    .ok_or_else(|| error("expected finite number"))?;
-                if rule["minimum"].as_f64().is_some_and(|m| n < m)
-                    || rule["maximum"].as_f64().is_some_and(|m| n > m)
+                if value.as_f64().is_none_or(|n| !n.is_finite()) {
+                    return Err(error("expected finite number"));
+                }
+                for (key, outside) in [("minimum", Ordering::Less), ("maximum", Ordering::Greater)]
                 {
-                    return Err(error("out of range"));
+                    if let Some(bound) = rule.get(key) {
+                        let order = compare_numbers(value, bound)
+                            .ok_or_else(|| error("unsupported numeric range"))?;
+                        if order == outside {
+                            return Err(error("out of range"));
+                        }
+                    }
                 }
             }
             Some("boolean") if value.is_boolean() => {}
@@ -121,6 +125,52 @@ impl<'a> Validator<'a> {
         }
         Ok(())
     }
+}
+
+fn compare_numbers(left: &Value, right: &Value) -> Option<Ordering> {
+    if let (Some(a), Some(b)) = (left.as_i64(), right.as_i64()) {
+        return Some(a.cmp(&b));
+    }
+    let (a_sign, a_pos, a_digits) = decimal_parts(left.as_number()?.as_str())?;
+    let (b_sign, b_pos, b_digits) = decimal_parts(right.as_number()?.as_str())?;
+    let magnitude = a_pos.cmp(&b_pos).then_with(|| a_digits.cmp(b_digits));
+    Some(a_sign.cmp(&b_sign).then(if a_sign < 0 {
+        magnitude.reverse()
+    } else {
+        magnitude
+    }))
+}
+
+// Compare decimal position, then significant digits, without expanding exponents.
+// For example, 0.01230 and 123e-4 both give position -1 and digits 123.
+fn decimal_parts(raw: &str) -> Option<(i8, i64, impl Iterator<Item = u8> + '_)> {
+    let unsigned = raw.trim_start_matches('-');
+    let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
+    let fraction_len = mantissa
+        .split_once('.')
+        .map_or(0, |(_, fraction)| fraction.len());
+    let significant = mantissa.trim_start_matches(['0', '.']);
+    let sign = if significant.is_empty() {
+        0
+    } else if raw.starts_with('-') {
+        -1
+    } else {
+        1
+    };
+    let count = significant.bytes().filter(u8::is_ascii_digit).count();
+    let position = if sign == 0 {
+        0
+    } else {
+        exponent
+            .parse::<i64>()
+            .ok()?
+            .checked_add(count as i64 - fraction_len as i64)?
+    };
+    let digits = significant
+        .trim_end_matches(['0', '.'])
+        .bytes()
+        .filter(u8::is_ascii_digit);
+    Some((sign, position, digits))
 }
 
 fn calendar_date(date: &str) -> bool {

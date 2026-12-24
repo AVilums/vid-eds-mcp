@@ -156,3 +156,36 @@ fn dynamic_drafts_require_matching_models_and_creation_status() {
         json!("#/definitions/Other.Body");
     assert!(!resolves(&spec));
 }
+
+#[test]
+fn numeric_bounds_use_exact_json_values() {
+    let parse = |s: &str| serde_json::from_str::<Value>(s).unwrap();
+    let percent = json!({"type":"number","minimum":0,"maximum":100});
+    for input in [
+        "0",
+        "-0.00",
+        "1e-400",
+        "99.999999999999999",
+        "100.00",
+        "1e2",
+    ] {
+        assert!(validate(&percent, &parse(input)).is_ok(), "{input}");
+    }
+    for input in [
+        "100.000000000000001",
+        "1.00000000000000001e2",
+        "-1e-400",
+        "1e400",
+    ] {
+        assert!(validate(&percent, &parse(input)).is_err(), "{input}");
+    }
+
+    let negative = parse(r#"{"type":"number","minimum":-0.125,"maximum":-0.01}"#);
+    assert!(validate(&negative, &parse("-1250e-4")).is_ok());
+    assert!(validate(&negative, &parse("-0.125000000000000001")).is_err());
+    assert!(validate(&negative, &parse("-0.00999999999999999999")).is_err());
+
+    let integer = json!({"type":"integer","maximum":9007199254740992_i64});
+    assert!(validate(&integer, &json!(9007199254740992_i64)).is_ok());
+    assert!(validate(&integer, &json!(9007199254740993_i64)).is_err());
+}

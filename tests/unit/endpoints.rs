@@ -112,9 +112,19 @@ fn native_page_metadata_and_dictionary_search() {
         page("GET /api/doc", &input, json!([{}])).unwrap(),
         json!({"data":[{}],"next_offset":3})
     );
+    let rows = json!([
+        {"Key":"1","Value":"Ārsts"},
+        {"Key":"2","Value":"Ārste"},
+        {"Key":"3","Value":"Other"}
+    ]);
+    let blank = json!({"query":"  ",(LIMIT):1,(OFFSET):1});
+    assert_eq!(
+        page(POSITIONS, &blank, rows.clone()).unwrap(),
+        json!({"data":[{"Key":"2","Value":"Ārste"}],"total":3,"next_offset":2})
+    );
     let mut q = json!({"query":"āR",(LIMIT):1});
     prepare(POSITIONS, &json!({}), &mut q).unwrap();
-    let result=page(POSITIONS,&q,json!([{"Key":"1","Value":"Ārsts"},{"Key":"2","Value":"Ārste"},{"Key":"3","Value":"Other"}])).unwrap();
+    let result = page(POSITIONS, &q, rows).unwrap();
     assert_eq!(
         result,
         json!({"data":[{"Key":"1","Value":"Ārsts"}],"total":2,"next_offset":1})

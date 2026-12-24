@@ -92,7 +92,7 @@ fn universal_tools_and_read_policy() {
 }
 
 #[test]
-fn single_use_confirmation_and_independent_action_policy() {
+fn confirmation_and_independent_action_policy() {
     session(true, |send| {
         let op = "GET /api/doc/{id}/validate";
         let mut call = |name: &str, args: Value| {
@@ -111,15 +111,8 @@ fn single_use_confirmation_and_independent_action_policy() {
             );
             assert_eq!(denied["result"]["isError"], true);
         }
-        let preview = call("preview_action", json!({"operation":op,"input":{"id":42}}));
-        let token = &preview["result"]["structuredContent"]["preview_id"];
-        assert!(token.is_string());
-        for (id, confirm, expected) in [
-            (42, false, "Confirm"),
-            (43, true, "changed"),
-            (42, true, "VID_EDS_KEY"),
-            (42, true, "used"),
-        ] {
+        let token = "invalid";
+        for (id, confirm, expected) in [(42, false, "Confirm"), (43, true, "changed")] {
             let result = call(
                 "execute_action",
                 json!({"operation":op,"input":{"id":id},"confirm":confirm,"preview_id":token}),

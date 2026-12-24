@@ -1,6 +1,6 @@
 use super::{
     Eds, Error, Route,
-    queries::{self, content_route},
+    queries::content_route,
     routes::{self, DELETE, DETAILS, DraftRoute, SUBMIT},
 };
 use crate::http::Reply;
@@ -35,8 +35,18 @@ impl Eds {
     fn check_action<'a>(&self, route: Route<'a>, data: &Value) -> Result<CheckedAction<'a>, Error> {
         match route {
             Route::Draft(draft) => Ok(CheckedAction::Draft(draft, self.check_draft(draft, data)?)),
-            Route::Validate => Ok(CheckedAction::Validate(document_id(data)?)),
-            Route::Submit | Route::Delete => Ok(CheckedAction::Review(route, document_id(data)?)),
+            Route::Validate | Route::Submit | Route::Delete => {
+                let id = document_id(data)?;
+                if route.action_enabled(self) {
+                    let schema = route.document_action_schema(self.catalog()?.as_ref())?;
+                    crate::swagger::validate(&schema, data).map_err(Error::Schema)?;
+                }
+                if route == Route::Validate {
+                    Ok(CheckedAction::Validate(id))
+                } else {
+                    Ok(CheckedAction::Review(route, id))
+                }
+            }
             _ => Err(Error::InvalidInput("Unsupported action")),
         }
     }
@@ -55,7 +65,10 @@ impl Eds {
             }
         };
         let id = enabled
-            .then(|| self.previews.issue(&binding(operation, data), state))
+            .then(|| {
+                self.previews
+                    .issue(binding(operation, &data.to_string()), state)
+            })
             .transpose()?;
         let mut result = json!({
             "operation":operation,
@@ -88,11 +101,12 @@ impl Eds {
         if !route.action_enabled(self) {
             return Err(Error::InvalidInput("Action disabled or unsupported"));
         }
+        let body = data.to_string();
+        let state = self.previews.consume(id, binding(operation, &body))?;
         let action = self.check_action(route, data)?;
-        let state = self.previews.consume(id, &binding(operation, data))?;
         match action {
             CheckedAction::Draft(draft, _) => self
-                .create_draft(draft, &data.to_string())
+                .create_draft(draft, &body)
                 .map(|id| json!({"operation":operation,"id":id})),
             CheckedAction::Validate(id) => self.validate_document(id),
             CheckedAction::Review(route, id) => {
@@ -108,8 +122,12 @@ impl Eds {
     }
 }
 
-fn binding(operation: &str, data: &Value) -> String {
-    format!("{operation}\n{data}")
+fn binding(operation: &str, body: &str) -> Digest {
+    let mut hash = digest::Context::new(&SHA256);
+    hash.update(operation.as_bytes());
+    hash.update(b"\n");
+    hash.update(body.as_bytes());
+    hash.finish()
 }
 
 fn document_id(data: &Value) -> Result<i32, Error> {
@@ -136,13 +154,12 @@ struct Review {
 }
 
 impl Previews {
-    fn issue(&self, body: &str, state: Option<Digest>) -> Result<String, Error> {
+    fn issue(&self, hash: Digest, state: Option<Digest>) -> Result<String, Error> {
         let mut bytes = [0; 16];
         SystemRandom::new()
             .fill(&mut bytes)
             .map_err(|_| Error::Request)?;
         let id = URL_SAFE_NO_PAD.encode(bytes);
-        let hash = digest::digest(&SHA256, body.as_bytes());
         let mut reviews = self.0.lock().map_err(|_| Error::Request)?;
         if reviews.len() == PREVIEW_CAPACITY {
             reviews.pop_front();
@@ -156,8 +173,7 @@ impl Previews {
         Ok(id)
     }
 
-    fn consume(&self, id: &str, body: &str) -> Result<Option<Digest>, Error> {
-        let hash = digest::digest(&SHA256, body.as_bytes());
+    fn consume(&self, id: &str, hash: Digest) -> Result<Option<Digest>, Error> {
         let mut reviews = self.0.lock().map_err(|_| Error::Request)?;
         let index = reviews
             .iter()
@@ -286,20 +302,12 @@ fn fresh_result(before: &DocumentDetails, after: &DocumentDetails) -> bool {
 
 impl Eds {
     fn review_document(&self, route: Route<'_>, id: i32) -> Result<(Value, Digest), Error> {
-        let (op, permission, success) = match route {
-            Route::Submit => (SUBMIT, "VarIesniegt", "202"),
-            Route::Delete => (DELETE, "VarDzest", "204"),
+        let permission = match route {
+            Route::Submit => "VarIesniegt",
+            Route::Delete => "VarDzest",
             _ => return Err(Error::InvalidInput("Unsupported document action")),
         };
         let catalog = self.catalog()?;
-        let action = catalog.operations.get(op).ok_or(Error::Swagger)?;
-        let schema = queries::schema(op, action)?;
-        if !action["responses"][success].is_object()
-            || action["parameters"].as_array().is_none_or(|a| a.len() != 1)
-        {
-            return Err(Error::Swagger);
-        }
-        crate::swagger::validate(&schema, &json!({"id":id})).map_err(Error::Schema)?;
         let mut details = self.read(DETAILS, json!({"id":id}))?;
         if details[permission] != true {
             return Err(Error::InvalidInput(

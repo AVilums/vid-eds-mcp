@@ -194,13 +194,15 @@ fn page(key: &str, input: &Value, mut data: Value) -> Result<Value, Error> {
                 .unwrap_or_default()
                 .trim()
                 .to_lowercase();
-            rows.retain(|r| {
-                ["Key", "Value"].iter().any(|k| {
-                    r[*k]
-                        .as_str()
-                        .is_some_and(|s| s.to_lowercase().contains(&q))
-                })
-            });
+            if !q.is_empty() {
+                rows.retain(|r| {
+                    ["Key", "Value"].iter().any(|k| {
+                        r[*k]
+                            .as_str()
+                            .is_some_and(|s| s.to_lowercase().contains(&q))
+                    })
+                });
+            }
             let total = rows.len() as u64;
             rows.drain(..(offset as usize).min(rows.len()));
             rows.truncate(limit as usize);
@@ -398,25 +400,29 @@ impl Eds {
 impl EdsRequest<'_> {
     fn content(self) -> Result<Value, Error> {
         // Embedded files count towards the wire limit, but not the content returned to MCP.
-        let mut form = self.full_form()?;
+        let mut bytes = self.send(FORM_LIMIT)?.body;
+        let mut form = parse_form(&bytes)?;
         omit_file_data(&mut form);
-        if serde_json::to_vec(&form)
-            .map_err(|_| Error::InvalidResponse)?
-            .len()
-            > DEFAULT_JSON_LIMIT
-        {
+        // Reuse the download buffer for the compact JSON size check.
+        bytes.clear();
+        serde_json::to_writer(&mut bytes, &form).map_err(|_| Error::InvalidResponse)?;
+        if bytes.len() > DEFAULT_JSON_LIMIT {
             return Err(Error::TooLarge);
         }
         Ok(form)
     }
 
     pub(super) fn full_form(self) -> Result<Value, Error> {
-        let form: Value = self.json_with_limit(FORM_LIMIT)?;
-        if !form.is_object() {
-            return Err(Error::InvalidResponse);
-        }
-        Ok(form)
+        parse_form(&self.send(FORM_LIMIT)?.body)
     }
+}
+
+fn parse_form(bytes: &[u8]) -> Result<Value, Error> {
+    let form: Value = serde_json::from_slice(bytes).map_err(|_| Error::InvalidResponse)?;
+    if !form.is_object() {
+        return Err(Error::InvalidResponse);
+    }
+    Ok(form)
 }
 
 #[cfg(test)]

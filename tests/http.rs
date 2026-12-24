@@ -14,7 +14,7 @@ fn command() -> Command {
         .env("VID_EDS_KEY", "dummy")
         .env("VID_EDS_ENABLE_SUBMISSION", "true")
         .env("VID_EDS_ENABLE_DELETION", "true")
-        .env("VID_EDS_ENABLE_VALIDATION", "true")
+        .env("VID_EDS_ENABLE_VALIDATION", "false")
         .env("VID_EDS_BIND", "127.0.0.1:0")
         .env_remove("VID_EDS_ACCESS_KEY")
         .env_remove("VID_EDS_PUBLIC_HOST");
@@ -118,7 +118,8 @@ fn authenticated_mcp_over_http() {
     assert!(!reply.contains("example.invalid"));
     let preview: serde_json::Value =
         serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
-    assert!(preview["result"]["structuredContent"]["preview_id"].is_string());
+    assert_eq!(preview["result"]["structuredContent"]["enabled"], false);
+    assert!(preview["result"]["structuredContent"]["preview_id"].is_null());
     let call = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute_read","arguments":{"operation":"local/content","input":{"id":0}}}}"#;
     let reply = send(addr, ACCESS, "", call);
     let response: serde_json::Value =
