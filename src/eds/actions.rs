@@ -65,7 +65,10 @@ impl Eds {
             }
         };
         let id = enabled
-            .then(|| self.previews.issue(&binding(operation, data), state))
+            .then(|| {
+                self.previews
+                    .issue(binding(operation, &data.to_string()), state)
+            })
             .transpose()?;
         let mut result = json!({
             "operation":operation,
@@ -98,11 +101,12 @@ impl Eds {
         if !route.action_enabled(self) {
             return Err(Error::InvalidInput("Action disabled or unsupported"));
         }
-        let state = self.previews.consume(id, &binding(operation, data))?;
+        let body = data.to_string();
+        let state = self.previews.consume(id, binding(operation, &body))?;
         let action = self.check_action(route, data)?;
         match action {
             CheckedAction::Draft(draft, _) => self
-                .create_draft(draft, &data.to_string())
+                .create_draft(draft, &body)
                 .map(|id| json!({"operation":operation,"id":id})),
             CheckedAction::Validate(id) => self.validate_document(id),
             CheckedAction::Review(route, id) => {
@@ -118,8 +122,12 @@ impl Eds {
     }
 }
 
-fn binding(operation: &str, data: &Value) -> String {
-    format!("{operation}\n{data}")
+fn binding(operation: &str, body: &str) -> Digest {
+    let mut hash = digest::Context::new(&SHA256);
+    hash.update(operation.as_bytes());
+    hash.update(b"\n");
+    hash.update(body.as_bytes());
+    hash.finish()
 }
 
 fn document_id(data: &Value) -> Result<i32, Error> {
@@ -146,13 +154,12 @@ struct Review {
 }
 
 impl Previews {
-    fn issue(&self, body: &str, state: Option<Digest>) -> Result<String, Error> {
+    fn issue(&self, hash: Digest, state: Option<Digest>) -> Result<String, Error> {
         let mut bytes = [0; 16];
         SystemRandom::new()
             .fill(&mut bytes)
             .map_err(|_| Error::Request)?;
         let id = URL_SAFE_NO_PAD.encode(bytes);
-        let hash = digest::digest(&SHA256, body.as_bytes());
         let mut reviews = self.0.lock().map_err(|_| Error::Request)?;
         if reviews.len() == PREVIEW_CAPACITY {
             reviews.pop_front();
@@ -166,8 +173,7 @@ impl Previews {
         Ok(id)
     }
 
-    fn consume(&self, id: &str, body: &str) -> Result<Option<Digest>, Error> {
-        let hash = digest::digest(&SHA256, body.as_bytes());
+    fn consume(&self, id: &str, hash: Digest) -> Result<Option<Digest>, Error> {
         let mut reviews = self.0.lock().map_err(|_| Error::Request)?;
         let index = reviews
             .iter()
