@@ -1,6 +1,6 @@
 use super::{
     Eds, Error, Route,
-    queries::{self, content_route},
+    queries::content_route,
     routes::{self, DELETE, DETAILS, DraftRoute, SUBMIT},
 };
 use crate::http::Reply;
@@ -35,8 +35,18 @@ impl Eds {
     fn check_action<'a>(&self, route: Route<'a>, data: &Value) -> Result<CheckedAction<'a>, Error> {
         match route {
             Route::Draft(draft) => Ok(CheckedAction::Draft(draft, self.check_draft(draft, data)?)),
-            Route::Validate => Ok(CheckedAction::Validate(document_id(data)?)),
-            Route::Submit | Route::Delete => Ok(CheckedAction::Review(route, document_id(data)?)),
+            Route::Validate | Route::Submit | Route::Delete => {
+                let id = document_id(data)?;
+                if route.action_enabled(self) {
+                    let schema = route.document_action_schema(self.catalog()?.as_ref())?;
+                    crate::swagger::validate(&schema, data).map_err(Error::Schema)?;
+                }
+                if route == Route::Validate {
+                    Ok(CheckedAction::Validate(id))
+                } else {
+                    Ok(CheckedAction::Review(route, id))
+                }
+            }
             _ => Err(Error::InvalidInput("Unsupported action")),
         }
     }
@@ -88,8 +98,8 @@ impl Eds {
         if !route.action_enabled(self) {
             return Err(Error::InvalidInput("Action disabled or unsupported"));
         }
-        let action = self.check_action(route, data)?;
         let state = self.previews.consume(id, &binding(operation, data))?;
+        let action = self.check_action(route, data)?;
         match action {
             CheckedAction::Draft(draft, _) => self
                 .create_draft(draft, &data.to_string())
@@ -286,20 +296,12 @@ fn fresh_result(before: &DocumentDetails, after: &DocumentDetails) -> bool {
 
 impl Eds {
     fn review_document(&self, route: Route<'_>, id: i32) -> Result<(Value, Digest), Error> {
-        let (op, permission, success) = match route {
-            Route::Submit => (SUBMIT, "VarIesniegt", "202"),
-            Route::Delete => (DELETE, "VarDzest", "204"),
+        let permission = match route {
+            Route::Submit => "VarIesniegt",
+            Route::Delete => "VarDzest",
             _ => return Err(Error::InvalidInput("Unsupported document action")),
         };
         let catalog = self.catalog()?;
-        let action = catalog.operations.get(op).ok_or(Error::Swagger)?;
-        let schema = queries::schema(op, action)?;
-        if !action["responses"][success].is_object()
-            || action["parameters"].as_array().is_none_or(|a| a.len() != 1)
-        {
-            return Err(Error::Swagger);
-        }
-        crate::swagger::validate(&schema, &json!({"id":id})).map_err(Error::Schema)?;
         let mut details = self.read(DETAILS, json!({"id":id}))?;
         if details[permission] != true {
             return Err(Error::InvalidInput(

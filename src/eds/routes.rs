@@ -3,7 +3,7 @@ use crate::swagger::Catalog;
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
 
-const VALIDATE: &str = "GET /api/doc/{id}/validate";
+pub(super) const VALIDATE: &str = "GET /api/doc/{id}/validate";
 pub(super) const DETAILS: &str = "GET /api/doc/{id}";
 pub(super) const SUBMIT: &str = "GET /api/doc/{id}/submit";
 pub(super) const DELETE: &str = "DELETE /api/doc/{id}";
@@ -69,6 +69,20 @@ impl<'a> Route<'a> {
         matches!(self, Self::Read | Self::Content(_))
     }
 
+    pub fn document_action_schema(self, catalog: &Catalog) -> Result<Value, Error> {
+        let (key, success) = match self {
+            Self::Validate => (VALIDATE, "202"),
+            Self::Submit => (SUBMIT, "202"),
+            Self::Delete => (DELETE, "204"),
+            _ => return Err(Error::Swagger),
+        };
+        let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
+        if !op["responses"][success].is_object() || !has_document_id(op) {
+            return Err(Error::Swagger);
+        }
+        super::queries::schema(key, op)
+    }
+
     pub fn action_enabled(self, eds: &Eds) -> bool {
         match self {
             Self::Validate => eds.settings.validation_enabled,
@@ -108,17 +122,16 @@ fn model_matches(code: &str, reference: &Value) -> bool {
         })
 }
 
-pub fn content_contract(code: &str, op: &Value, catalog: &Catalog) -> bool {
-    let model = &op["responses"]["200"]["schema"]["$ref"];
+fn has_document_id(op: &Value) -> bool {
     let Some([id]) = op["parameters"].as_array().map(Vec::as_slice) else {
         return false;
     };
-    id["name"] == "id"
-        && id["in"] == "path"
-        && id["required"] == true
-        && id["type"] == "integer"
-        && model_matches(code, model)
-        && catalog.object_model(model)
+    id["name"] == "id" && id["in"] == "path" && id["required"] == true && id["type"] == "integer"
+}
+
+pub fn content_contract(code: &str, op: &Value, catalog: &Catalog) -> bool {
+    let model = &op["responses"]["200"]["schema"]["$ref"];
+    has_document_id(op) && model_matches(code, model) && catalog.object_model(model)
 }
 
 #[cfg(test)]

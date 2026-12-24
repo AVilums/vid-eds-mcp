@@ -87,7 +87,7 @@ const TOOLS: &[Tool<Eds>] = &[
         Access::ReadOnly,
         preview_action,
         Call,
-        "Preview a draft, validation, submission or deletion. Submission and deletion read current VID metadata and content. Draft previews check declared Swagger constraints only. Review the full input and unresolved_required warnings with the user. Enabled actions return a single-use preview_id valid for 10 minutes."
+        "Preview a draft, validation, submission or deletion. Enabled document actions check VID discovery. Enabled submission and deletion also read current metadata and content. Draft previews check declared Swagger constraints only. Review the full input and unresolved_required warnings with the user. Enabled actions return a single-use preview_id valid for 10 minutes."
     ),
     operation!(
         Access::Action(Eds::actions_enabled),
@@ -165,6 +165,8 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
             enabled = eds.draft_schema(draft, &catalog).is_ok();
         } else if let Route::Content(code) = route {
             enabled = routes::content_contract(code, op, &catalog);
+        } else if enabled && !route.is_read() {
+            enabled = route.document_action_schema(&catalog).is_ok();
         }
         items.push(json!({
             "operation": key,
@@ -217,7 +219,7 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
             }
             result["input_schema"] = queries::schema(key, op)?;
         } else if route != Route::Unsupported {
-            result["input_schema"] = json!(schemars::schema_for!(GetDocument));
+            result["input_schema"] = route.document_action_schema(&catalog)?;
         }
     }
     Ok(mcp::json_result(result))

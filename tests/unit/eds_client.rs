@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::Settings;
-use crate::eds::routes::{DELETE, SUBMIT};
+use crate::eds::routes::{DELETE, SUBMIT, VALIDATE};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -206,10 +206,10 @@ fn audit_snapshot() {
             "POST /api/auth/refresh"
         ]
     );
-    for (key, status) in [(SUBMIT, "202"), (DELETE, "204")] {
-        let op = &catalog.operations[key];
-        assert!(op["responses"][status].is_object());
-        let schema = crate::eds::queries::schema(key, op).unwrap();
+    for key in [VALIDATE, SUBMIT, DELETE] {
+        let schema = crate::eds::Route::parse(key)
+            .document_action_schema(&catalog)
+            .unwrap();
         crate::swagger::validate(&schema, &json!({"id":42})).unwrap();
     }
     *eds.catalog.lock().unwrap() = Some(catalog.clone());
@@ -619,4 +619,47 @@ fn document_content_limits_apply_after_removing_embedded_files() {
     assert_eq!(form["content"], json!({"Rows":[{"Amount":42}]}));
     assert!(matches!(eds.get_document_content(42), Err(Error::TooLarge)));
     server.join().unwrap();
+}
+
+#[test]
+fn validation_requires_a_matching_contract_and_single_use_preview() {
+    let eds = Eds::new(Settings {
+        validation_enabled: true,
+        ..Settings::default()
+    });
+    let args = json!({"id":42});
+    let set_contract = |responses: Value| {
+        let spec = json!({"swagger":"2.0","definitions":{},"paths":{
+            "/api/doc/{id}/validate":{"get":{
+                "parameters":[{"name":"id","in":"path","type":"integer","required":true}],
+                "responses":responses
+            }}
+        }});
+        let mut catalog = Catalog::parse(spec.to_string().as_bytes()).unwrap();
+        if responses.is_null() {
+            catalog.operations.remove(VALIDATE);
+        }
+        *eds.catalog.lock().unwrap() = Some(Arc::new(catalog));
+    };
+    for invalid in [Value::Null, json!({"200":{}})] {
+        set_contract(invalid);
+        assert!(matches!(
+            eds.preview_action(VALIDATE, &args),
+            Err(Error::Swagger)
+        ));
+    }
+    set_contract(json!({"202":{}}));
+    let preview = eds.preview_action(VALIDATE, &args).unwrap();
+    let token = preview["preview_id"].as_str().unwrap();
+    for (id, confirm, expected) in [
+        (42, false, "Confirm"),
+        (43, true, "changed"),
+        (42, true, "VID_EDS_KEY"),
+        (42, true, "used"),
+    ] {
+        let error = eds
+            .execute_action(VALIDATE, &json!({"id":id}), token, confirm)
+            .unwrap_err();
+        assert!(error.to_string().contains(expected));
+    }
 }
