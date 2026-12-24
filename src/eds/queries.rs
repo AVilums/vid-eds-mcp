@@ -396,23 +396,26 @@ impl Eds {
 }
 
 impl EdsRequest<'_> {
-    fn form(self, limit: usize) -> Result<Value, Error> {
-        let form: Value = self.json_with_limit(limit)?;
-        if !form.is_object() {
-            return Err(Error::InvalidResponse);
+    fn content(self) -> Result<Value, Error> {
+        // Embedded files count towards the wire limit, but not the content returned to MCP.
+        let mut form = self.full_form()?;
+        omit_file_data(&mut form);
+        if serde_json::to_vec(&form)
+            .map_err(|_| Error::InvalidResponse)?
+            .len()
+            > DEFAULT_JSON_LIMIT
+        {
+            return Err(Error::TooLarge);
         }
         Ok(form)
     }
 
-    fn content(self) -> Result<Value, Error> {
-        let mut form = self.form(DEFAULT_JSON_LIMIT)?;
-        omit_file_data(&mut form);
-        Ok(form)
-    }
-
-    // Attachments and lifecycle snapshots require the original file payloads.
     pub(super) fn full_form(self) -> Result<Value, Error> {
-        self.form(FORM_LIMIT)
+        let form: Value = self.json_with_limit(FORM_LIMIT)?;
+        if !form.is_object() {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(form)
     }
 }
 
