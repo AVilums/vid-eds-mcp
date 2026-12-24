@@ -593,3 +593,30 @@ fn transport_diagnostics_preserve_unrelated_errors() {
         Error::Request
     ));
 }
+
+#[test]
+fn document_content_limits_apply_after_removing_embedded_files() {
+    let (http, server) = loopback(|mut peer| {
+        let large = "A".repeat(DEFAULT_JSON_LIMIT);
+        for body in [
+            json!({"Rows":[{"Saturs":large,"FileContent":large,"Amount":42}]}),
+            json!({"Notes":large}),
+        ] {
+            peer.expect("GET /api/doc?id=42&atgrieztIerakstus=1", None);
+            peer.reply(200, r#"[{"Id":42,"DokumentaVersija":"MNv6"}]"#);
+            peer.expect("GET /api/doc/mnv6/42", None);
+            peer.reply(200, &body.to_string());
+        }
+    });
+    let eds = Eds {
+        http,
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            ..Settings::default()
+        })
+    };
+    let form = eds.get_document_content(42).unwrap();
+    assert_eq!(form["content"], json!({"Rows":[{"Amount":42}]}));
+    assert!(matches!(eds.get_document_content(42), Err(Error::TooLarge)));
+    server.join().unwrap();
+}
