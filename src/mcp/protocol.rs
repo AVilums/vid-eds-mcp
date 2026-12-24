@@ -103,6 +103,11 @@ fn error(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
+// A discarded message has no safely recoverable request ID.
+pub(super) fn message_too_large() -> Value {
+    error(&Value::Null, -32000, "MCP message exceeds 1 MiB")
+}
+
 /// One MCP request per message. A batch could trigger unbounded upstream calls.
 pub(super) fn respond<C>(tools: &Registry<C>, bytes: &[u8]) -> Option<String> {
     let reply = match serde_json::from_slice::<Value>(bytes) {
