@@ -85,6 +85,9 @@ fn audit_snapshot() {
         warnings += usize::from(warned);
         total += 1;
     }
-    assert!(total > 0);
+    assert!(
+        total >= 73,
+        "expected at least the 73 reviewed draft routes, got {total}"
+    );
     eprintln!("{total} draft previews, {warnings} with unresolved fields");
 }
