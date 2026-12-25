@@ -1,6 +1,6 @@
 use super::{
     Eds, Error, Route,
-    queries::content_route,
+    documents::content_route,
     routes::{self, DELETE, DETAILS, DraftRoute, SUBMIT},
 };
 use crate::http::Reply;
@@ -17,12 +17,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-enum CheckedAction<'a> {
-    Draft(DraftRoute<'a>, Vec<String>),
-    Validate(i32),
-    Review(Route<'a>, i32),
-}
-
 impl Eds {
     pub fn actions_enabled(&self) -> bool {
         let settings = &self.settings;
@@ -32,44 +26,41 @@ impl Eds {
             || settings.deletion_enabled
     }
 
-    fn check_action<'a>(&self, route: Route<'a>, data: &Value) -> Result<CheckedAction<'a>, Error> {
-        match route {
-            Route::Draft(draft) => Ok(CheckedAction::Draft(draft, self.check_draft(draft, data)?)),
-            Route::Validate | Route::Submit | Route::Delete => {
-                let id = document_id(data)?;
-                if route.action_enabled(self) {
-                    let schema = route.document_action_schema(self.catalog()?.as_ref())?;
-                    crate::swagger::validate(&schema, data).map_err(Error::Schema)?;
-                }
-                if route == Route::Validate {
-                    Ok(CheckedAction::Validate(id))
-                } else {
-                    Ok(CheckedAction::Review(route, id))
-                }
-            }
-            _ => Err(Error::InvalidInput("Unsupported action")),
+    fn checked_document_id(&self, route: Route<'_>, data: &Value) -> Result<i32, Error> {
+        let id = data["id"]
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
+            .ok_or(Error::InvalidInput("Expected only a positive document id"))?;
+        if route.action_enabled(self) {
+            let schema = route.document_action_schema(self.catalog()?.as_ref())?;
+            crate::swagger::validate(&schema, data).map_err(Error::Schema)?;
         }
+        Ok(id)
     }
 
     pub fn preview_action(&self, operation: &str, data: &Value) -> Result<Value, Error> {
         let route = Route::parse(operation);
         let enabled = route.action_enabled(self);
-        let (summary, unresolved, state) = match self.check_action(route, data)? {
-            CheckedAction::Draft(_, fields) => (json!({}), fields, None),
-            CheckedAction::Review(action, id) if enabled => {
-                let (details, hash) = self.review_document(action, id)?;
-                (details, vec![], Some(hash))
+        let (summary, unresolved, state) = match route {
+            Route::Draft(draft) => (json!({}), self.check_draft(draft, data)?, None),
+            Route::Validate | Route::Submit | Route::Delete => {
+                let id = self.checked_document_id(route, data)?;
+                if enabled && route != Route::Validate {
+                    let (details, hash) = self.review_document(route, id)?;
+                    (details, vec![], Some(hash))
+                } else {
+                    (json!({"id":id}), vec![], None)
+                }
             }
-            CheckedAction::Validate(id) | CheckedAction::Review(_, id) => {
-                (json!({"id":id}), vec![], None)
-            }
+            _ => return Err(Error::InvalidInput("Unsupported action")),
         };
-        let id = enabled
-            .then(|| {
-                self.previews
-                    .issue(binding(operation, &data.to_string()), state)
-            })
-            .transpose()?;
+        let id = if enabled {
+            let hash = binding(operation, &data.to_string());
+            Some(self.previews.issue(hash, state)?)
+        } else {
+            None
+        };
         let mut result = json!({
             "operation":operation,
             "enabled":enabled,
@@ -103,13 +94,15 @@ impl Eds {
         }
         let body = data.to_string();
         let state = self.previews.consume(id, binding(operation, &body))?;
-        let action = self.check_action(route, data)?;
-        match action {
-            CheckedAction::Draft(draft, _) => self
-                .create_draft(draft, &body)
-                .map(|id| json!({"operation":operation,"id":id})),
-            CheckedAction::Validate(id) => self.validate_document(id),
-            CheckedAction::Review(route, id) => {
+        match route {
+            Route::Draft(draft) => {
+                self.check_draft(draft, data)?;
+                let id = self.create_draft(draft, &body)?;
+                Ok(json!({"operation":operation,"id":id}))
+            }
+            Route::Validate => self.validate_document(self.checked_document_id(route, data)?),
+            Route::Submit | Route::Delete => {
+                let id = self.checked_document_id(route, data)?;
                 let (before, current) = self.review_document(route, id)?;
                 if state.as_ref().map(|d| d.as_ref()) != Some(current.as_ref()) {
                     return Err(Error::InvalidInput(
@@ -118,6 +111,7 @@ impl Eds {
                 }
                 self.apply_document_action(route, id, &before)
             }
+            _ => Err(Error::InvalidInput("Unsupported action")),
         }
     }
 }
@@ -128,14 +122,6 @@ fn binding(operation: &str, body: &str) -> Digest {
     hash.update(b"\n");
     hash.update(body.as_bytes());
     hash.finish()
-}
-
-fn document_id(data: &Value) -> Result<i32, Error> {
-    data["id"]
-        .as_i64()
-        .and_then(|n| i32::try_from(n).ok())
-        .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
-        .ok_or(Error::InvalidInput("Expected only a positive document id"))
 }
 
 const PREVIEW_TTL: Duration = Duration::from_secs(600);
@@ -334,12 +320,9 @@ impl Eds {
         let mut hash = digest::Context::new(&SHA256);
         hash.update(details.to_string().as_bytes());
         hash.update(form.to_string().as_bytes());
-        for key in ["SanemtasAtbildes", "Papildinformacija"] {
-            details
-                .as_object_mut()
-                .ok_or(Error::InvalidResponse)?
-                .remove(key);
-        }
+        let fields = details.as_object_mut().ok_or(Error::InvalidResponse)?;
+        fields.remove("SanemtasAtbildes");
+        fields.remove("Papildinformacija");
         Ok((details, hash.finish()))
     }
 

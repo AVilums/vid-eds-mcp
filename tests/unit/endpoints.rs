@@ -176,6 +176,19 @@ fn audit_read_contracts() {
     let bytes = std::fs::read("docs/swagger.json").unwrap();
     let catalog = Catalog::parse(&bytes).unwrap();
     let spec: Value = serde_json::from_slice(&bytes).unwrap();
+    // Document reads strip these fields by name. Review new binary fields before release.
+    for (model, definition) in spec["definitions"].as_object().unwrap() {
+        if let Some(fields) = definition["properties"].as_object() {
+            for (key, field) in fields {
+                if field["format"] == "byte" || field["items"]["format"] == "byte" {
+                    assert!(
+                        matches!(key.as_str(), "Saturs" | "FileContent"),
+                        "{model}.{key}"
+                    );
+                }
+            }
+        }
+    }
     fn example(rule: &Value, defs: &Value) -> Value {
         if let Some(name) = rule["$ref"].as_str() {
             return example(&defs[name.strip_prefix("#/definitions/").unwrap()], defs);
@@ -232,5 +245,8 @@ fn audit_read_contracts() {
         let out = page(key, &input, value).unwrap();
         assert!(!out.to_string().contains("private"), "{key}");
     }
-    assert!(count > 0);
+    assert!(
+        count >= 86,
+        "expected at least the 86 reviewed reads, got {count}"
+    );
 }

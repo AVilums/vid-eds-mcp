@@ -1,6 +1,7 @@
 mod actions;
 mod attachments;
 mod client;
+mod documents;
 pub mod queries;
 pub mod routes;
 

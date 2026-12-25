@@ -144,12 +144,8 @@ pub fn draft_schema(catalog: &Catalog, key: &str) -> Result<Value, Error> {
 
 impl DraftRoute<'_> {
     fn resolve(self, catalog: &Catalog) -> Result<Value, Error> {
-        let Self {
-            key: operation,
-            code,
-        } = self;
-        let op = catalog.operations.get(operation).ok_or(Error::Swagger)?;
-        if !model_matches(code, &op["parameters"][0]["schema"]["$ref"])
+        let op = catalog.operations.get(self.key).ok_or(Error::Swagger)?;
+        if !model_matches(self.code, &op["parameters"][0]["schema"]["$ref"])
             || op["responses"]["201"]["schema"]["type"] != "integer"
         {
             return Err(Error::Swagger);
