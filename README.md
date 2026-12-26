@@ -125,4 +125,5 @@ Klientā norādi `http://127.0.0.1:8081/mcp` un autentifikācijai izmanto `VID_E
 
 ---
 
+mcp-name: io.github.AVilums/vid-eds-mcp
 [GNU GPL v2 licence](LICENSE) · [Pirmkods](src) · [Testi](tests) · [Ziņot par problēmu](https://github.com/AVilums/vid-eds-mcp/issues) — pirms publicēšanas izņem piekļuves datus un nodokļu maksātāju informāciju.
