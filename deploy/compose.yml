@@ -1,6 +1,9 @@
+name: vid-eds-mcp
 services:
   vid-eds:
-    build: .
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
     init: true
     environment:
       VID_EDS_KEY: ${VID_EDS_KEY:?Set VID_EDS_KEY}
