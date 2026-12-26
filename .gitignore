@@ -24,3 +24,6 @@ rustc-ice-*.txt
 # Local swagger files
 **/swagger.json
 /docs
+
+# Dev scripts
+/scripts/evaluate.py

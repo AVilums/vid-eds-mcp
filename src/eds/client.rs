@@ -11,6 +11,7 @@ pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
 fn transport_error(kind: io::ErrorKind, fallback: Error) -> Error {
     use io::ErrorKind::*;
     match kind {
+        TimedOut | WouldBlock if matches!(fallback, Error::Swagger) => Error::DiscoveryTimeout,
         TimedOut | WouldBlock => Error::Timeout,
         ConnectionRefused | ConnectionReset | ConnectionAborted | NotConnected | BrokenPipe
         | NetworkUnreachable | HostUnreachable | NetworkDown => Error::Connection,

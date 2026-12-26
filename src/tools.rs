@@ -20,7 +20,8 @@ fn serialize_result(output: impl serde::Serialize) -> Result<Value, Error> {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct List {
-    /// Case-insensitive substring of the operation key, summary or operation ID.
+    /// All terms must match the key, summary or operation ID, in any order.
+    /// Use short Latvian word stems (e.g. "darbiniek period") or a form code.
     query: Option<String>,
     /// Start at zero or pass next_offset from the previous page.
     #[serde(default)]
@@ -105,15 +106,15 @@ const TOOLS: &[Tool<Eds>] = &[
 const LOCAL: &[(&str, &str)] = &[
     (
         "local/content",
-        "Read document content by id with automatic version lookup and no file bytes.",
+        "Dokumenta saturs. Read document content by id with automatic version lookup and no file bytes.",
     ),
     (
         "local/attachments",
-        "List attachments for a document id without file bytes.",
+        "Dokumenta pielikumi. List attachments for a document id without file bytes.",
     ),
     (
         "local/attachment",
-        "Retrieve a file as an embedded resource by id and attachment_id from local/attachments.",
+        "Lejupielādēt pielikumu. Retrieve a file as an embedded resource by id and attachment_id from local/attachments.",
     ),
 ];
 
@@ -123,6 +124,14 @@ fn access(eds: &Eds, route: Route<'_>) -> (&'static str, bool) {
         Route::Unsupported => ("unsupported", false),
         _ => ("action", route.action_enabled(eds)),
     }
+}
+
+fn matches_query(query: &str, key: &str, summary: &str, op: &Value) -> bool {
+    let fields =
+        [key, summary, op["operationId"].as_str().unwrap_or_default()].map(str::to_lowercase);
+    query
+        .split_whitespace()
+        .all(|term| fields.iter().any(|field| field.contains(term)))
 }
 
 fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
@@ -142,11 +151,7 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         .iter()
         .map(|&(key, summary)| (key, summary, Route::Read, &Value::Null));
     for (key, summary, route, op) in remote.chain(local) {
-        if !query.is_empty()
-            && ![key, summary, op["operationId"].as_str().unwrap_or_default()]
-                .iter()
-                .any(|s| s.to_lowercase().contains(&query))
-        {
+        if !query.is_empty() && !matches_query(&query, key, summary, op) {
             continue;
         }
         total += 1;
@@ -288,3 +293,7 @@ fn resource_result(mut file: Attachment) -> Result<Value, Error> {
         .push(block);
     Ok(result)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/discovery.rs"]
+mod tests;
