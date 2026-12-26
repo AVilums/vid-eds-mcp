@@ -447,6 +447,10 @@ fn transport_diagnostics_preserve_unrelated_errors() {
     for kind in [TimedOut, WouldBlock] {
         assert!(matches!(
             transport_error(kind, Error::Swagger),
+            Error::DiscoveryTimeout
+        ));
+        assert!(matches!(
+            transport_error(kind, Error::Request),
             Error::Timeout
         ));
     }
