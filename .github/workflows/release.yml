@@ -40,6 +40,13 @@ jobs:
         with:
           targets: ${{ join(matrix.targets, ',') }}
       - run: cargo build --locked --profile dist --target ${{ join(matrix.targets, ' --target ') }}
+      - name: Benchmark Linux release binary
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        run: |
+          python3 scripts/benchmark.py --binary target/${{ matrix.targets[0] }}/dist/vid-eds-mcp --samples 1000 > benchmark.md
+          echo >> benchmark.md
+          rustc --version >> benchmark.md
       - name: Package Unix binaries
         if: runner.os != 'Windows'
         env:
@@ -57,6 +64,7 @@ jobs:
           path: |
             vid-eds-mcp-*.tar.gz
             vid-eds-mcp-*.zip
+            benchmark.md
           if-no-files-found: error
 
   release:
@@ -65,17 +73,29 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Measure release and compare with the last published version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false) | [.published_at, .tag_name] | @tsv' > "$RUNNER_TEMP/releases.tsv"
+          python3 scripts/release_report.py dist "$GITHUB_REF_NAME" < "$RUNNER_TEMP/releases.tsv" > dist/report.md
+          cat dist/report.md >> "$GITHUB_STEP_SUMMARY"
       - working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha256sum *.tar.gz *.zip > SHA256SUMS
-          flags=(--verify-tag --generate-notes)
+          sha256sum *.tar.gz *.zip benchmark.md report.md > SHA256SUMS
+          flags=(--verify-tag --generate-notes --notes-file report.md)
           if [[ "${GITHUB_REF_NAME%%+*}" == *-* ]]; then
             flags+=(--prerelease)
           fi
