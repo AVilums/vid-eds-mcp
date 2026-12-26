@@ -2,6 +2,8 @@
 name = "vid-eds-mcp"
 version = "0.5.1"
 edition = "2024"
+homepage = "https://github.com/AVilums/vid-eds-mcp#readme"
+repository = "https://github.com/AVilums/vid-eds-mcp"
 
 [dependencies]
 base64 = "0.22"

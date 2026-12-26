@@ -2,7 +2,30 @@ use serde_json::{Value, json};
 
 pub enum Access<C> {
     ReadOnly,
+    Preview,
     Action(fn(&C) -> bool),
+}
+
+impl<C> Access<C> {
+    // All operations are confined to the VID catalog and configured EDS account.
+    // Previews leave EDS unchanged but can issue a fresh single-use ID.
+    fn annotations(&self) -> Value {
+        match self {
+            Self::ReadOnly => json!({
+                "readOnlyHint": true, "destructiveHint": false,
+                "idempotentHint": true, "openWorldHint": false
+            }),
+            Self::Preview => json!({
+                "readOnlyHint": true, "destructiveHint": false,
+                "idempotentHint": false, "openWorldHint": false
+            }),
+            // One execution tool covers creation, validation and potentially deletion.
+            Self::Action(_) => json!({
+                "readOnlyHint": false, "destructiveHint": true,
+                "idempotentHint": false, "openWorldHint": false
+            }),
+        }
+    }
 }
 
 pub struct Tool<C> {
@@ -26,7 +49,7 @@ impl<C> Registry<C> {
     // Discovery and direct calls must enforce the same policy.
     fn available(&self) -> impl Iterator<Item = &Tool<C>> {
         self.tools.iter().filter(|tool| match tool.access {
-            Access::ReadOnly => true,
+            Access::ReadOnly | Access::Preview => true,
             Access::Action(enabled) => enabled(&self.context),
         })
     }
@@ -39,7 +62,7 @@ impl<C> Registry<C> {
                     "name": tool.name,
                     "description": tool.description,
                     "inputSchema": (tool.schema)(),
-                    "annotations": {"readOnlyHint": matches!(tool.access, Access::ReadOnly)}
+                    "annotations": tool.access.annotations()
                 })
             })
             .collect();
