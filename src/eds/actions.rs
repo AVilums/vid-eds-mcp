@@ -1,7 +1,7 @@
 use super::{
     Eds, Error, Route,
     documents::content_route,
-    routes::{self, DELETE, DETAILS, DraftRoute, SUBMIT},
+    routes::{self, DELETE, DETAILS, DraftRoute},
 };
 use crate::http::Reply;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -20,10 +20,7 @@ use std::{
 impl Eds {
     pub fn actions_enabled(&self) -> bool {
         let settings = &self.settings;
-        settings.validation_enabled
-            || settings.drafts_enabled
-            || settings.submission_enabled
-            || settings.deletion_enabled
+        settings.validation_enabled || settings.drafts_enabled || settings.deletion_enabled
     }
 
     fn checked_document_id(&self, route: Route<'_>, data: &Value) -> Result<i32, Error> {
@@ -44,10 +41,10 @@ impl Eds {
         let enabled = route.action_enabled(self);
         let (summary, unresolved, state) = match route {
             Route::Draft(draft) => (json!({}), self.check_draft(draft, data)?, None),
-            Route::Validate | Route::Submit | Route::Delete => {
+            Route::Validate | Route::Delete => {
                 let id = self.checked_document_id(route, data)?;
-                if enabled && route != Route::Validate {
-                    let (details, hash) = self.review_document(route, id)?;
+                if enabled && route == Route::Delete {
+                    let (details, hash) = self.review_deletion(id)?;
                     (details, vec![], Some(hash))
                 } else {
                     (json!({"id":id}), vec![], None)
@@ -101,15 +98,15 @@ impl Eds {
                 Ok(json!({"operation":operation,"id":id}))
             }
             Route::Validate => self.validate_document(self.checked_document_id(route, data)?),
-            Route::Submit | Route::Delete => {
+            Route::Delete => {
                 let id = self.checked_document_id(route, data)?;
-                let (before, current) = self.review_document(route, id)?;
+                let (_, current) = self.review_deletion(id)?;
                 if state.as_ref().map(|d| d.as_ref()) != Some(current.as_ref()) {
                     return Err(Error::InvalidInput(
                         "Document changed. Review a new preview before confirming",
                     ));
                 }
-                self.apply_document_action(route, id, &before)
+                self.delete_document(id)
             }
             _ => Err(Error::InvalidInput("Unsupported action")),
         }
@@ -198,22 +195,6 @@ fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
     }
 }
 
-// Only follow-up reads may repeat after a 202 response.
-fn poll(mut result: Value, mut observe: impl FnMut(&mut Value) -> Result<bool, Error>) -> Value {
-    result["request_accepted"] = json!(true);
-    result["pending"] = json!(true);
-    for delay in [500, 1000, 1500] {
-        std::thread::sleep(Duration::from_millis(delay));
-        match observe(&mut result) {
-            Ok(false) => continue,
-            Ok(true) => result["pending"] = json!(false),
-            Err(error) => result["follow_up_error"] = json!(error.to_string()),
-        }
-        break;
-    }
-    result
-}
-
 #[derive(Deserialize)]
 struct DocumentDetails {
     #[serde(rename = "Id")]
@@ -260,20 +241,29 @@ impl Eds {
             _ => return Err(Error::ValidationUnknown),
         }
 
-        let result = json!({
-            "id":id, "status_id":null, "status":null,
-            "validation":null, "follow_up_error":null
+        let mut result = json!({
+            "id":id, "status_id":null, "status":null, "request_accepted":true,
+            "pending":true, "validation":null, "follow_up_error":null
         });
-        Ok(poll(result, |result| {
-            let after = self.document_details(id)?;
-            let fresh = fresh_result(&before, &after);
+        // Only the follow-up reads may repeat after a 202.
+        for delay in [500, 1000, 1500] {
+            std::thread::sleep(Duration::from_millis(delay));
+            let after = match self.document_details(id) {
+                Ok(details) => details,
+                Err(error) => {
+                    result["follow_up_error"] = json!(error.to_string());
+                    break;
+                }
+            };
             result["status_id"] = json!(after.status_id);
-            result["status"] = Value::String(after.status);
-            if fresh {
+            result["status"] = json!(after.status);
+            if fresh_result(&before, &after) {
+                result["pending"] = json!(false);
                 result["validation"] = json!(after.validation);
+                break;
             }
-            Ok(fresh)
-        }))
+        }
+        Ok(result)
     }
 }
 
@@ -284,20 +274,14 @@ fn fresh_result(before: &DocumentDetails, after: &DocumentDetails) -> bool {
         && (after.status_id != before.status_id || after.validation != before.validation)
 }
 
-// Submission and deletion bind approval to a fresh document snapshot.
-
+// Bind deletion approval to a fresh document snapshot.
 impl Eds {
-    fn review_document(&self, route: Route<'_>, id: i32) -> Result<(Value, Digest), Error> {
-        let permission = match route {
-            Route::Submit => "VarIesniegt",
-            Route::Delete => "VarDzest",
-            _ => return Err(Error::InvalidInput("Unsupported document action")),
-        };
+    fn review_deletion(&self, id: i32) -> Result<(Value, Digest), Error> {
         let catalog = self.catalog()?;
         let mut details = self.read(DETAILS, json!({"id":id}))?;
-        if details[permission] != true {
+        if details["VarDzest"] != true {
             return Err(Error::InvalidInput(
-                "VID does not mark this document eligible for the requested action",
+                "VID does not mark this document eligible for deletion",
             ));
         }
         let code = details["DokumentaVersija"]
@@ -326,43 +310,17 @@ impl Eds {
         Ok((details, hash.finish()))
     }
 
-    fn apply_document_action(
-        &self,
-        route: Route<'_>,
-        id: i32,
-        before: &Value,
-    ) -> Result<Value, Error> {
-        if !route.action_enabled(self) {
-            return Err(Error::InvalidInput("Document action disabled"));
+    fn delete_document(&self, id: i32) -> Result<Value, Error> {
+        if !self.settings.deletion_enabled {
+            return Err(Error::InvalidInput("Document deletion disabled"));
         }
-        let response = match route {
-            Route::Submit => self
-                .authenticated(&format!("doc/{id}/submit"))?
-                .send(64 * 1024),
-            Route::Delete => self.document_request(id)?.delete(),
-            _ => return Err(Error::InvalidInput("Unsupported document action")),
-        };
-        match response {
-            Ok(r) if route == Route::Delete && r.status == 204 => {
-                return Ok(json!({"operation":DELETE,"id":id,"deleted":true}));
+        match self.document_request(id)?.delete() {
+            Ok(reply) if reply.status == 204 => {
+                Ok(json!({"operation":DELETE,"id":id,"deleted":true}))
             }
-            Ok(r) if route == Route::Submit && r.status == 202 => (),
-            Err(e @ (Error::Status(400 | 401 | 403 | 404 | 409) | Error::RateLimited(_))) => {
-                return Err(e);
-            }
-            _ => return Err(Error::LifecycleUnknown),
+            Err(e @ (Error::Status(400 | 401 | 403 | 404 | 409) | Error::RateLimited(_))) => Err(e),
+            _ => Err(Error::DeletionUnknown),
         }
-        // 202 only acknowledges the job. Surface observations without inferring VID acceptance.
-        Ok(poll(json!({"operation":SUBMIT,"id":id}), |result| {
-            let after = self.read(DETAILS, json!({"id":id}))?;
-            for key in ["StatussId", "Statuss", "Iesniegts"] {
-                result[key] = after[key].clone();
-            }
-            Ok(after["Iesniegts"] != before["Iesniegts"]
-                && after["Iesniegts"]
-                    .as_str()
-                    .is_some_and(|s| !s.trim().is_empty()))
-        }))
     }
 }
 

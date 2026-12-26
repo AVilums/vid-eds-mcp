@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::Settings;
-use crate::eds::routes::{DELETE, SUBMIT, VALIDATE};
+use crate::eds::routes::{DELETE, VALIDATE};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -257,9 +257,9 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
     server.join().unwrap();
 }
 
-fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
+fn deletion(scenario: &str) -> Result<Value, Error> {
     let doc = json!({"Id":42,"DokumentaVeids":"MN","DokumentaVersija":"MNv6","Izveidots":"2026-01-01","StatussId":0,"Statuss":"ready","IrBridinajumi":true,"VarIesniegt":true,"VarDzest":true});
-    let mut props = json!({"Iesniegts":{"type":"string"}});
+    let mut props = json!({});
     for (name, value) in doc.as_object().unwrap() {
         let kind = match value {
             Value::String(_) => "string",
@@ -273,7 +273,6 @@ fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
         json!([{"name":"id","in":"path","type":"integer","format":"int32","required":true}]);
     let spec = json!({"swagger":"2.0","paths":{
         "/api/doc/{id}":{"get":{"parameters":params,"responses":{"200":{"schema":{"$ref":"#/definitions/Documents.Dokuments"}}}},"delete":{"parameters":params,"responses":{"204":{}}}},
-        "/api/doc/{id}/submit":{"get":{"parameters":params,"responses":{"202":{}}}},
         "/api/doc/mnv6/{id}":{"get":{"parameters":params,"responses":{"200":{"schema":{"$ref":"#/definitions/MNv6.Body"}}}}}
     },"definitions":{"MNv6.Body":{"type":"object"},"Documents.Dokuments":{"properties":props}}});
     let details = "GET /api/doc/42";
@@ -295,27 +294,14 @@ fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
         }
         script.push((content, 200, current.to_string()));
         if scenario != "changed" {
-            let path = if op == SUBMIT {
-                "GET /api/doc/42/submit"
-            } else {
-                "DELETE /api/doc/42"
-            };
             let code = match scenario {
                 "denied" => 403,
                 "lost" => 0,
                 "timeout" => 408,
-                _ if op == SUBMIT => 202,
+                "accepted" => 202,
                 _ => 204,
             };
-            script.push((path, code, String::new()));
-            if code == 202 {
-                second["Iesniegts"] = json!("2026-01-02");
-                script.push(if scenario == "unavailable" {
-                    (details, 403, String::new())
-                } else {
-                    (details, 200, second.to_string())
-                });
-            }
+            script.push(("DELETE /api/doc/42", code, String::new()));
         }
     }
     let (http, server) = loopback(move |mut peer| {
@@ -334,14 +320,12 @@ fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
         ))),
         ..Eds::new(Settings {
             key: Some("dummy".into()),
-            submission_enabled: op == SUBMIT,
-            deletion_enabled: op == DELETE,
+            deletion_enabled: true,
             ..Settings::default()
         })
     };
     let args = json!({"id":42});
-    let other = if op == DELETE { SUBMIT } else { DELETE };
-    assert_eq!(eds.preview_action(other, &args).unwrap()["enabled"], false);
+    let op = DELETE;
     let preview = eds.preview_action(op, &args).unwrap();
     assert_eq!(preview["summary"]["IrBridinajumi"], true);
     assert!(!preview.to_string().contains("private"));
@@ -359,41 +343,24 @@ fn lifecycle(op: &str, scenario: &str) -> Result<Value, Error> {
 }
 
 #[test]
-fn submission_acknowledgement_and_follow_up() {
-    assert_eq!(lifecycle(SUBMIT, "ok").unwrap()["pending"], false);
-    let pending = lifecycle(SUBMIT, "unavailable").unwrap();
-    assert_eq!(pending["request_accepted"], true);
-    assert_eq!(pending["pending"], true);
-    assert!(pending["follow_up_error"].is_string());
-}
-#[test]
 fn deletion_requires_explicit_success() {
-    assert_eq!(lifecycle(DELETE, "ok").unwrap()["deleted"], true);
-    assert!(matches!(
-        lifecycle(DELETE, "denied"),
-        Err(Error::Status(403))
-    ));
-    assert!(matches!(
-        lifecycle(SUBMIT, "timeout"),
-        Err(Error::LifecycleUnknown)
-    ));
-    for op in [DELETE, SUBMIT] {
-        assert!(matches!(
-            lifecycle(op, "lost"),
-            Err(Error::LifecycleUnknown)
-        ))
+    assert_eq!(deletion("ok").unwrap()["deleted"], true);
+    assert!(matches!(deletion("denied"), Err(Error::Status(403))));
+    for scenario in ["lost", "timeout", "accepted"] {
+        assert!(matches!(deletion(scenario), Err(Error::DeletionUnknown)));
     }
 }
+
 #[test]
 fn stale_reviews_are_consumed_without_sending() {
     assert!(
-        lifecycle(DELETE, "revoked")
+        deletion("revoked")
             .unwrap_err()
             .to_string()
             .contains("eligible")
     );
     assert!(
-        lifecycle(SUBMIT, "changed")
+        deletion("changed")
             .unwrap_err()
             .to_string()
             .contains("changed")
@@ -576,4 +543,43 @@ fn validation_requires_a_matching_contract_and_single_use_preview() {
             .unwrap_err();
         assert!(error.to_string().contains(expected));
     }
+}
+
+#[test]
+fn validation_polls_only_document_details_and_reports_pending_on_read_failure() {
+    let (http, server) = loopback(|mut peer| {
+        peer.expect(DISCOVERY, None);
+        peer.reply(
+            200,
+            &json!({"swagger":"2.0","definitions":{},"paths":{
+                "/api/doc/{id}/validate":{"get":{
+                    "parameters":[{"name":"id","in":"path","type":"integer","required":true}],
+                    "responses":{"202":{}}
+                }}
+            }})
+            .to_string(),
+        );
+        peer.expect("GET /api/doc/42", None);
+        peer.reply(200, r#"{"Id":42,"StatussId":4,"Statuss":"pending"}"#);
+        peer.expect("GET /api/doc/42/validate", None);
+        peer.reply(202, "");
+        peer.expect("GET /api/doc/42", None);
+        peer.reply(403, "");
+    });
+    let eds = Eds {
+        http,
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            validation_enabled: true,
+            ..Settings::default()
+        })
+    };
+    let args = json!({"id":42});
+    let preview = eds.preview_action(VALIDATE, &args).unwrap();
+    let token = preview["preview_id"].as_str().unwrap();
+    let result = eds.execute_action(VALIDATE, &args, token, true).unwrap();
+    assert_eq!(result["request_accepted"], true);
+    assert_eq!(result["pending"], true);
+    assert!(result["follow_up_error"].as_str().unwrap().contains("403"));
+    server.join().unwrap();
 }

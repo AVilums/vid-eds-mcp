@@ -4,7 +4,6 @@ use crate::mcp::{HttpConfig, valid_authority};
 pub struct Settings {
     pub drafts_enabled: bool,
     pub validation_enabled: bool,
-    pub submission_enabled: bool,
     pub deletion_enabled: bool,
     pub key: Option<String>,
 }
@@ -22,7 +21,6 @@ impl Settings {
         Ok(Self {
             drafts_enabled: std::env::var("VID_EDS_ENABLE_DRAFTS").as_deref() == Ok("true"),
             validation_enabled: std::env::var("VID_EDS_ENABLE_VALIDATION").as_deref() == Ok("true"),
-            submission_enabled: std::env::var("VID_EDS_ENABLE_SUBMISSION").as_deref() == Ok("true"),
             deletion_enabled: std::env::var("VID_EDS_ENABLE_DELETION").as_deref() == Ok("true"),
             key: std::env::var("VID_EDS_KEY").ok(),
         })
