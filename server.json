@@ -1,0 +1,27 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.AVilums/vid-eds-mcp",
+  "title": "VID EDS",
+  "description": "Unofficial access to Latvia’s VID EDS reports, tax documents, attachments and draft preparation.",
+  "repository": {
+    "url": "https://github.com/AVilums/vid-eds-mcp",
+    "source": "github"
+  },
+  "version": "0.6.0",
+  "packages": [
+    {
+      "registryType": "cargo",
+      "identifier": "vid-eds-mcp",
+      "version": "0.6.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "VID_EDS_KEY",
+          "description": "EDS access token for private reads, without the Bearer prefix. Omit for public discovery.",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

@@ -100,3 +100,53 @@ jobs:
             flags+=(--prerelease)
           fi
           gh release create "$GITHUB_REF_NAME" "${flags[@]}" ./*
+
+  crate:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check for first-publish credentials
+        id: auth
+        env:
+          TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [[ -n "$TOKEN" ]]; then
+            echo "token=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$(curl -sS -o /dev/null -w '%{http_code}' https://index.crates.io/vi/d-/vid-eds-mcp)" == 404 ]]; then
+            echo "::error::Set CARGO_REGISTRY_TOKEN for the initial crates.io publication, then rerun failed jobs."
+            exit 1
+          fi
+      - name: Request a short-lived crates.io token
+        if: steps.auth.outputs.token != 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
+        id: trusted
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.trusted.outputs.token }}
+        run: cargo publish --locked
+
+  registry:
+    needs: crate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the pinned MCP publisher and register the crate
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/modelcontextprotocol/registry/releases/download/v1.8.44/mcp-publisher_linux_amd64.tar.gz -o publisher.tar.gz
+          echo "960236525986bbca8621766bee374a4c10c991293656c4350490ec87633acc0d  publisher.tar.gz" | sha256sum -c
+          tar -xzf publisher.tar.gz mcp-publisher
+          ./mcp-publisher validate "$GITHUB_WORKSPACE/server.json"
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish --skip-existing --retry-timeout 8m "$GITHUB_WORKSPACE/server.json"
