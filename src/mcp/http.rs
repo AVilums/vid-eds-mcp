@@ -12,40 +12,37 @@ pub struct HttpConfig {
     pub access_key: String,
 }
 
-pub fn valid_authority(authority: &str) -> bool {
+pub fn authority_host(authority: &str) -> Option<&str> {
     let host = match authority.rsplit_once(':') {
         Some((host, port)) if !authority.ends_with(']') => {
-            if port.is_empty()
-                || !port.bytes().all(|b| b.is_ascii_digit())
-                || port.parse::<u16>().is_err()
-            {
-                return false;
+            if !port.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
             }
+            port.parse::<u16>().ok()?;
             host
         }
         _ => authority,
     };
-    if host.starts_with('[') && host.ends_with(']') {
-        return host[1..host.len() - 1]
+    if let Some(address) = host.strip_prefix('[') {
+        address
+            .strip_suffix(']')?
             .parse::<std::net::Ipv6Addr>()
-            .is_ok();
+            .ok()?;
+        return Some(host);
     }
-    host.split('.').all(|label| {
-        !label.is_empty()
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    })
+    host.split('.')
+        .all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+        .then_some(host)
 }
 
 fn allowed_host(host: &str, config: &HttpConfig) -> bool {
-    if !valid_authority(host) {
+    let Some(name) = authority_host(host) else {
         return false;
-    }
-    let name = if host.ends_with(']') {
-        host
-    } else {
-        host.rsplit_once(':').map_or(host, |(name, _)| name)
     };
     name.eq_ignore_ascii_case("localhost")
         || matches!(name, "127.0.0.1" | "[::1]")

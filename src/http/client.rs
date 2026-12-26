@@ -146,14 +146,14 @@ impl Client {
     }
 
     fn connect(&self, until: Instant) -> io::Result<BufReader<Conn>> {
-        let addresses: Vec<_> = (self.host, 443).to_socket_addrs()?.collect();
+        let mut addresses = (self.host, 443).to_socket_addrs()?.peekable();
         let mut failure = io::Error::from(io::ErrorKind::NotFound);
-        for (i, address) in addresses.iter().enumerate() {
+        while let Some(address) = addresses.next() {
             let mut left = until.saturating_duration_since(Instant::now());
-            if i + 1 < addresses.len() {
+            if addresses.peek().is_some() {
                 left = left.min(CONNECT_ATTEMPT);
             }
-            match TcpStream::connect_timeout(address, left.max(Duration::from_millis(1))) {
+            match TcpStream::connect_timeout(&address, left.max(Duration::from_millis(1))) {
                 Ok(tcp) => {
                     tcp.set_nodelay(true)?;
                     let name = ServerName::try_from(self.host).map_err(io::Error::other)?;

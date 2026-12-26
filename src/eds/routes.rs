@@ -46,19 +46,14 @@ impl<'a> Route<'a> {
             | "GET /api/reports/dependents"
             | "GET /api/reports/employeeworkperiods"
             | "GET /api/reports/taxbooks" => Self::Read,
-            _ => {
-                if let Some(code) = key.strip_prefix("POST /api/doc/").filter(|c| versioned(c)) {
-                    return Self::Draft(DraftRoute { key, code });
-                }
-                if let Some(code) = key
-                    .strip_prefix("GET /api/doc/")
-                    .and_then(|path| path.strip_suffix("/{id}"))
-                    .filter(|c| versioned(c))
-                {
-                    return Self::Content(code);
-                }
-                Self::Unsupported
-            }
+            _ => match key.split_once(" /api/doc/") {
+                Some(("POST", code)) if versioned(code) => Self::Draft(DraftRoute { key, code }),
+                Some(("GET", path)) => path
+                    .strip_suffix("/{id}")
+                    .filter(|code| versioned(code))
+                    .map_or(Self::Unsupported, Self::Content),
+                _ => Self::Unsupported,
+            },
         }
     }
 
@@ -178,7 +173,7 @@ impl Eds {
         &self,
         draft: DraftRoute<'_>,
         data: &Value,
-    ) -> Result<Vec<String>, Error> {
+    ) -> Result<&[Value], Error> {
         let schema = self.draft_schema(draft, self.catalog()?.as_ref())?;
         if data.as_object().is_none_or(|m| m.is_empty()) {
             return Err(Error::InvalidInput("Expected a nonempty declaration"));
@@ -186,9 +181,6 @@ impl Eds {
         crate::swagger::validate(schema, data).map_err(Error::Schema)?;
         Ok(schema["x-unresolved-required"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.as_str().map(str::to_owned))
-            .collect())
+            .map_or(&[], Vec::as_slice))
     }
 }

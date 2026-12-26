@@ -176,11 +176,9 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     }
     let end = args.offset + items.len();
 
-    Ok(mcp::json_result(json!({
-        "total": total,
-        "next_offset": (end < total).then_some(end),
-        "operations": items
-    })))
+    let mut page = json!({"total": total, "next_offset": (end < total).then_some(end)});
+    page["operations"] = Value::Array(items);
+    Ok(mcp::json_result(page))
 }
 
 fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {

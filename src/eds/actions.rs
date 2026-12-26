@@ -1,9 +1,10 @@
 use super::{
     Eds, Error, Route,
+    client::DEFAULT_JSON_LIMIT,
     documents::content_route,
-    routes::{self, DELETE, DETAILS, DraftRoute},
+    routes::{self, DELETE, DETAILS},
 };
-use crate::http::Reply;
+use crate::http::{Method, Reply};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::{
     digest::{self, Digest, SHA256},
@@ -24,9 +25,8 @@ impl Eds {
     }
 
     fn checked_document_id(&self, route: Route<'_>, data: &Value) -> Result<i32, Error> {
-        let id = data["id"]
-            .as_i64()
-            .and_then(|n| i32::try_from(n).ok())
+        let id = i32::deserialize(&data["id"])
+            .ok()
             .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
             .ok_or(Error::InvalidInput("Expected only a positive document id"))?;
         if route.action_enabled(self) {
@@ -39,15 +39,15 @@ impl Eds {
     pub fn preview_action(&self, operation: &str, data: &Value) -> Result<Value, Error> {
         let route = Route::parse(operation);
         let enabled = route.action_enabled(self);
-        let (summary, unresolved, state) = match route {
+        let (summary, unresolved, state): (_, &[Value], _) = match route {
             Route::Draft(draft) => (json!({}), self.check_draft(draft, data)?, None),
             Route::Validate | Route::Delete => {
                 let id = self.checked_document_id(route, data)?;
                 if enabled && route == Route::Delete {
                     let (details, hash) = self.review_deletion(id)?;
-                    (details, vec![], Some(hash))
+                    (details, &[], Some(hash))
                 } else {
-                    (json!({"id":id}), vec![], None)
+                    (json!({"id":id}), &[], None)
                 }
             }
             _ => return Err(Error::InvalidInput("Unsupported action")),
@@ -94,7 +94,8 @@ impl Eds {
         match route {
             Route::Draft(draft) => {
                 self.check_draft(draft, data)?;
-                let id = self.create_draft(draft, &body)?;
+                let request = self.authenticated(&format!("doc/{}", draft.code))?;
+                let id = draft_result(request.action(Method::Post(&body)))?;
                 Ok(json!({"operation":operation,"id":id}))
             }
             Route::Validate => self.validate_document(self.checked_document_id(route, data)?),
@@ -170,19 +171,6 @@ impl Previews {
     }
 }
 
-impl Eds {
-    fn create_draft(&self, draft: DraftRoute<'_>, body: &str) -> Result<i32, Error> {
-        let code = draft.code;
-        if !self.settings.drafts_enabled {
-            return Err(Error::InvalidInput(
-                "Draft creation disabled or unsupported",
-            ));
-        }
-        let request = self.authenticated(&format!("doc/{code}"))?;
-        draft_result(request.post_json(body, 64 * 1024))
-    }
-}
-
 fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
     match result {
         Ok(reply) if reply.status == 201 => serde_json::from_slice::<i32>(&reply.body)
@@ -221,7 +209,7 @@ struct Validation {
 
 impl Eds {
     fn document_details(&self, id: i32) -> Result<DocumentDetails, Error> {
-        let details: DocumentDetails = self.document_request(id)?.json()?;
+        let details: DocumentDetails = self.document_request(id)?.json(DEFAULT_JSON_LIMIT)?;
         if details.id != id {
             return Err(Error::InvalidResponse);
         }
@@ -235,7 +223,7 @@ impl Eds {
         let before = self.document_details(id)?;
         // Despite using GET, this starts a job. Only the subsequent reads may repeat.
         let request = self.authenticated(&format!("doc/{id}/validate"))?;
-        match request.send(64 * 1024) {
+        match request.action(Method::Get) {
             Ok(reply) if reply.status == 202 => {}
             Err(e @ (Error::Status(400..=499) | Error::RateLimited(_))) => return Err(e),
             _ => return Err(Error::ValidationUnknown),
@@ -314,7 +302,7 @@ impl Eds {
         if !self.settings.deletion_enabled {
             return Err(Error::InvalidInput("Document deletion disabled"));
         }
-        match self.document_request(id)?.delete() {
+        match self.document_request(id)?.action(Method::Delete) {
             Ok(reply) if reply.status == 204 => {
                 Ok(json!({"operation":DELETE,"id":id,"deleted":true}))
             }

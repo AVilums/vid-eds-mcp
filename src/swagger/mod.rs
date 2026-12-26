@@ -101,9 +101,10 @@ impl Catalog {
             def["additionalProperties"] = json!(false);
             defs.insert(name.to_string(), def);
         }
-        let mut schema = json!({"$ref":root,"definitions":defs});
+        let mut schema = json!({"$ref":root});
+        schema["definitions"] = Value::Object(defs);
         if !unresolved.is_empty() {
-            schema["x-unresolved-required"] = json!(unresolved)
+            schema["x-unresolved-required"] = Value::from(unresolved)
         }
         Some(schema)
     }

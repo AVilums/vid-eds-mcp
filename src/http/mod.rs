@@ -22,56 +22,50 @@ struct Conn {
     until: Instant,
 }
 
-enum Direction {
-    Read,
-    Write,
+impl Conn {
+    // A TLS handshake can use both directions on any operation.
+    fn tls_stream(
+        &mut self,
+    ) -> io::Result<Option<rustls::Stream<'_, ClientConnection, TcpStream>>> {
+        let Some(tls) = &mut self.tls else {
+            return Ok(None);
+        };
+        let timeout = Some(remaining(self.until)?);
+        self.tcp.set_read_timeout(timeout)?;
+        self.tcp.set_write_timeout(timeout)?;
+        Ok(Some(rustls::Stream::new(tls, &mut self.tcp)))
+    }
 }
 
-impl Conn {
-    /// Bounds the next socket operation by the deadline. TLS bounds
-    /// both directions, because a TLS write may read to finish the handshake.
-    fn arm(&self, direction: Direction) -> io::Result<()> {
-        let left = self.until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        if self.tls.is_some() || matches!(direction, Direction::Read) {
-            self.tcp.set_read_timeout(Some(left))?;
-        }
-        if self.tls.is_some() || matches!(direction, Direction::Write) {
-            self.tcp.set_write_timeout(Some(left))?;
-        }
-        Ok(())
-    }
+fn remaining(until: Instant) -> io::Result<std::time::Duration> {
+    until
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or(io::ErrorKind::TimedOut.into())
 }
 
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.arm(Direction::Read)?;
-        match &mut self.tls {
-            Some(tls) => rustls::Stream::new(tls, &mut self.tcp).read(buf),
-            None => self.tcp.read(buf),
+        if let Some(mut stream) = self.tls_stream()? {
+            return stream.read(buf);
         }
+        self.tcp.set_read_timeout(Some(remaining(self.until)?))?;
+        self.tcp.read(buf)
     }
 }
 
 impl Write for Conn {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.arm(Direction::Write)?;
-        match &mut self.tls {
-            Some(tls) => rustls::Stream::new(tls, &mut self.tcp).write(buf),
-            None => self.tcp.write(buf),
+        if let Some(mut stream) = self.tls_stream()? {
+            return stream.write(buf);
         }
+        self.tcp.set_write_timeout(Some(remaining(self.until)?))?;
+        self.tcp.write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if self.tls.is_some() {
-            self.arm(Direction::Write)?;
-        }
-        match &mut self.tls {
-            Some(tls) => rustls::Stream::new(tls, &mut self.tcp).flush(),
-            None => Ok(()),
-        }
+        self.tls_stream()?
+            .map_or(Ok(()), |mut stream| stream.flush())
     }
 }
 
@@ -102,37 +96,25 @@ impl Head {
 
     /// None means no framing. Requests then have no body, replies end at EOF.
     fn read_framed(&self, reader: &mut impl BufRead, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        // Reject duplicate or conflicting framing so proxies cannot split messages differently.
+        let mut lengths = self.values("content-length");
         let mut encodings = self.values("transfer-encoding");
-        if let Some(encoding) = encodings.next() {
-            if self.header("content-length").is_some()
-                || encodings.next().is_some()
-                || !encoding.eq_ignore_ascii_case("chunked")
+        match (lengths.next(), encodings.next()) {
+            (None, None) => Ok(None),
+            (None, Some(value))
+                if encodings.next().is_none() && value.eq_ignore_ascii_case("chunked") =>
             {
-                return Err(io::ErrorKind::InvalidData.into());
+                read_chunked(reader, limit).map(Some)
             }
-            return read_chunked(reader, limit).map(Some);
-        }
-        let Some(length) = self.content_length()? else {
-            return Ok(None);
-        };
-        let mut body = Vec::new();
-        read_body(reader, &mut body, length, limit)?;
-        Ok(Some(body))
-    }
-
-    /// The Content-Length, if there is exactly one and it is all digits.
-    /// Anything looser could let a proxy split messages differently.
-    fn content_length(&self) -> io::Result<Option<usize>> {
-        let mut values = self.values("content-length");
-        match (values.next(), values.next()) {
-            (None, _) => Ok(None),
             (Some(value), None)
-                if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) =>
+                if lengths.next().is_none()
+                    && !value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit()) =>
             {
-                value
-                    .parse()
-                    .map(Some)
-                    .map_err(|_| io::ErrorKind::FileTooLarge.into())
+                let length = value.parse().map_err(|_| io::ErrorKind::FileTooLarge)?;
+                let mut body = Vec::new();
+                read_body(reader, &mut body, length, limit)?;
+                Ok(Some(body))
             }
             _ => Err(io::ErrorKind::InvalidData.into()),
         }

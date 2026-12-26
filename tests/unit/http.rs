@@ -39,6 +39,9 @@ fn keeps_connections_open_and_limits_requests() {
         "Content-Length: 1\r\nContent-Length: 2",
         "Content-Length : 1",
         "Content-Length: +1",
+        "Content-Length:",
+        "Content-Length: 1\r\nContent-Length: 1",
+        "Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked",
         "X: a\nContent-Length: 1",
         "Host: x\r\n\nContent-Length: 1",
     ] {

@@ -1,4 +1,4 @@
-use crate::mcp::{HttpConfig, valid_authority};
+use crate::mcp::{HttpConfig, authority_host};
 
 #[derive(Default)]
 pub struct Settings {
@@ -46,7 +46,7 @@ impl HttpConfig {
             .ok()
             .filter(|h| !h.is_empty());
         if let Some(host) = &public_host
-            && !valid_authority(host)
+            && authority_host(host).is_none()
         {
             return Err("Expected VID_EDS_PUBLIC_HOST as hostname or hostname:port");
         }

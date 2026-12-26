@@ -35,7 +35,7 @@ impl Eds {
         let documents: Vec<Document> = self
             .authenticated("doc")?
             .query(&[("id", id), ("atgrieztIerakstus", 1)])?
-            .json()?;
+            .json(DEFAULT_JSON_LIMIT)?;
         let document =
             documents
                 .into_iter()
@@ -96,7 +96,7 @@ fn omit_file_data(value: &mut Value) {
 impl EdsRequest<'_> {
     pub(super) fn content(self) -> Result<Value, Error> {
         // Embedded files count towards the wire limit, but not the content returned to MCP.
-        let mut bytes = self.send(FORM_LIMIT)?.body;
+        let mut bytes = self.get(FORM_LIMIT)?.body;
         let mut form = parse_form(&bytes)?;
         omit_file_data(&mut form);
         // Reuse the download buffer for the compact JSON size check.
@@ -109,7 +109,7 @@ impl EdsRequest<'_> {
     }
 
     pub(super) fn full_form(self) -> Result<Value, Error> {
-        parse_form(&self.send(FORM_LIMIT)?.body)
+        parse_form(&self.get(FORM_LIMIT)?.body)
     }
 }
 

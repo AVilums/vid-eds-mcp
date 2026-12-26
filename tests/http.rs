@@ -68,7 +68,24 @@ fn authenticated_mcp_over_http() {
     };
     let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
     assert!(send(addr, "dummy", "", list).starts_with("HTTP/1.1 401"));
-    assert!(send("other.example.org", ACCESS, "", list).starts_with("HTTP/1.1 403"));
+    for host in [
+        "other.example.org",
+        "localhost:",
+        "localhost:+80",
+        "[::1]:65536",
+        "[::1",
+    ] {
+        assert!(
+            send(host, ACCESS, "", list).starts_with("HTTP/1.1 403"),
+            "{host}"
+        );
+    }
+    for host in ["localhost:8081", "[::1]", "[::1]:8081"] {
+        assert!(
+            send(host, ACCESS, "", list).starts_with("HTTP/1.1 200"),
+            "{host}"
+        );
+    }
     assert!(
         send(addr, ACCESS, "Origin: https://other.example.org\r\n", list)
             .starts_with("HTTP/1.1 403")

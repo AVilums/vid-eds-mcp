@@ -148,7 +148,7 @@ impl Eds {
         if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
             request = request.query(&swagger::read::query(&input).ok_or(Error::Swagger)?)?
         }
-        let mut data: Value = request.json_with_limit(limit)?;
+        let mut data: Value = request.json(limit)?;
         catalog
             .filter_response(&op["responses"]["200"]["schema"], &mut data, fields)
             .ok_or(Error::InvalidResponse)?;
@@ -175,9 +175,7 @@ fn document_id(input: &Value) -> Result<i32, Error> {
 fn page(key: &str, input: &Value, mut data: Value) -> Result<Value, Error> {
     // MCP structuredContent must be an object even when VID returns an array.
     if data.is_array() {
-        let rows = data;
-        data = json!({});
-        data["data"] = rows;
+        data = Value::from_iter([("data", data)]);
     }
     if let Some(limit) = input[LIMIT].as_u64() {
         let offset = input[OFFSET].as_u64().ok_or(Error::Swagger)?;
@@ -306,7 +304,7 @@ impl Eds {
 
         let states: Vec<DocumentState> = self
             .authenticated(DOCUMENT_STATES)?
-            .json_with_limit(DOCUMENT_STATES_LIMIT)?;
+            .json(DOCUMENT_STATES_LIMIT)?;
         Ok(states.len())
     }
 }
