@@ -112,7 +112,12 @@ fn authenticated_mcp_over_http() {
                 r#""preview_id":"invalid","confirm":true,"input":"#,
             ),
         );
-        assert!(reply.contains("Preview expired"));
+        if op.ends_with("/submit") {
+            assert!(reply.contains("Action disabled or unsupported"));
+            assert!(send(addr, ACCESS, "", &body).contains("Unsupported action"));
+        } else {
+            assert!(reply.contains("Preview expired"));
+        }
     }
     let reply = send(addr, ACCESS, "", preview);
     assert!(!reply.contains("example.invalid"));

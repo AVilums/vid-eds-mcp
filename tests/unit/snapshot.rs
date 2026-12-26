@@ -8,7 +8,6 @@ fn audit_snapshot() {
     let eds = Eds::new(Settings {
         drafts_enabled: true,
         validation_enabled: true,
-        submission_enabled: true,
         deletion_enabled: true,
         ..Settings::default()
     });
@@ -26,11 +25,12 @@ fn audit_snapshot() {
         missing,
         [
             "DELETE /api/auth",
+            "GET /api/doc/{id}/submit",
             "POST /api/auth",
             "POST /api/auth/refresh"
         ]
     );
-    for key in [VALIDATE, SUBMIT, DELETE] {
+    for key in [VALIDATE, DELETE] {
         let schema = crate::eds::Route::parse(key)
             .document_action_schema(&catalog)
             .unwrap();

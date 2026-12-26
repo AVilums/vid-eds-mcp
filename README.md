@@ -2,7 +2,7 @@
 
 Connect an MCP client to Latvia’s VID EDS API. Search the operation catalog, read reports and declarations, retrieve attachments, or preview a draft. The server runs as one Rust binary over stdio or authenticated HTTP.
 
-**Start read-only.** All four actions are disabled by default. You can explore the public catalog and preview a synthetic draft with an empty environment file.
+**Start read-only.** All three actions are disabled by default. You can explore the public catalog and preview a synthetic draft with an empty environment file.
 
 ## First run
 
@@ -77,6 +77,12 @@ Connect to `http://127.0.0.1:8081/mcp` using the access key as the HTTP bearer t
 
 From a source checkout, `docker compose --env-file /absolute/path/vid-eds.env up --build` also serves HTTP on loopback. Compose requires both keys and forwards the draft and validation switches only.
 
+## From draft to filing
+
+After reviewing the input, create the draft and keep the returned document ID. If validation is enabled, preview and confirm validation separately. Check the document status and resolve errors before filing. When it is ready, open [VID EDS](https://eds.vid.gov.lv/), review the document and submit it yourself.
+
+The catalog may list VID’s submit endpoint as unsupported. The old `VID_EDS_ENABLE_SUBMISSION` flag is ignored by this build. Remove it from older configurations and restart the updated server.
+
 ## Enabling actions
 
 Set only the flags you need to the literal value `true` and restart the server.
@@ -85,12 +91,11 @@ Set only the flags you need to the literal value `true` and restart the server.
 | --- | --- |
 | `VID_EDS_ENABLE_DRAFTS` | Create a draft from a supported form |
 | `VID_EDS_ENABLE_VALIDATION` | Request VID validation of an existing document |
-| `VID_EDS_ENABLE_SUBMISSION` | Submit an eligible document |
 | `VID_EDS_ENABLE_DELETION` | Delete an eligible document |
 
-Enabled submission and deletion previews read the current document and its contents. Execution checks eligibility and compares the document again. Preview IDs expire after ten minutes, belong to one process and can be evicted when more than 64 reviews are outstanding. Review a fresh preview after any change or restart.
+Enabled deletion previews read the current document and its contents. Execution checks eligibility and compares the document again. Preview IDs expire after ten minutes, belong to one process and can be evicted when more than 64 reviews are outstanding. Review a fresh preview after any change or restart.
 
-If an action times out, returns `pending: true` or reports an uncertain outcome, check the document in VID before taking further action. Never automatically repeat a filing or deletion.
+If an action times out, returns `pending: true` or reports an uncertain outcome, check the document in VID before taking further action. Never automatically repeat an action.
 
 ## Troubleshooting
 

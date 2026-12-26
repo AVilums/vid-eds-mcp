@@ -92,13 +92,13 @@ const TOOLS: &[Tool<Eds>] = &[
         Access::ReadOnly,
         preview_action,
         Call,
-        "Preview a draft, validation, submission or deletion. Drafts get structural checks only. Enabled submission and deletion read current metadata and content. Review the full input and unresolved_required with the user. Enabled previews expire after 10 minutes."
+        "Preview a draft, validation or deletion. The user submits manually in VID EDS. Drafts get structural checks only. Enabled deletion previews read current metadata and content. Review the full input and unresolved_required with the user. Enabled previews expire after 10 minutes."
     ),
     operation!(
         Access::Action(Eds::actions_enabled),
         execute_action,
         Confirm,
-        "After explicit user approval, execute the exact previewed operation and input once with preview_id and confirm=true. Never retry automatically. If pending or uncertain, check the document in VID."
+        "After explicit user approval, execute the exact previewed operation and input once with preview_id and confirm=true. Leave final submission to the user in VID EDS. Never retry automatically. If pending or uncertain, check the document in VID."
     ),
 ];
 

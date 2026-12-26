@@ -5,7 +5,6 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 pub(super) const VALIDATE: &str = "GET /api/doc/{id}/validate";
 pub(super) const DETAILS: &str = "GET /api/doc/{id}";
-pub(super) const SUBMIT: &str = "GET /api/doc/{id}/submit";
 pub(super) const DELETE: &str = "DELETE /api/doc/{id}";
 
 pub(super) const POSITIONS: &str = "GET /api/officials/positions";
@@ -24,7 +23,6 @@ pub enum Route<'a> {
     Content(&'a str),
     Draft(DraftRoute<'a>),
     Validate,
-    Submit,
     Delete,
     Unsupported,
 }
@@ -34,7 +32,6 @@ impl<'a> Route<'a> {
     pub fn parse(key: &'a str) -> Self {
         match key {
             VALIDATE => Self::Validate,
-            SUBMIT => Self::Submit,
             DELETE => Self::Delete,
             "GET /api/doc"
             | DETAILS
@@ -72,7 +69,6 @@ impl<'a> Route<'a> {
     pub fn document_action_schema(self, catalog: &Catalog) -> Result<Value, Error> {
         let (key, success) = match self {
             Self::Validate => (VALIDATE, "202"),
-            Self::Submit => (SUBMIT, "202"),
             Self::Delete => (DELETE, "204"),
             _ => return Err(Error::Swagger),
         };
@@ -86,7 +82,6 @@ impl<'a> Route<'a> {
     pub fn action_enabled(self, eds: &Eds) -> bool {
         match self {
             Self::Validate => eds.settings.validation_enabled,
-            Self::Submit => eds.settings.submission_enabled,
             Self::Delete => eds.settings.deletion_enabled,
             Self::Draft(_) => eds.settings.drafts_enabled,
             Self::Read | Self::Content(_) | Self::Unsupported => false,
