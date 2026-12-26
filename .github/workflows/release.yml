@@ -44,7 +44,7 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 2
         run: |
-          python3 scripts/benchmark.py --binary target/${{ matrix.targets[0] }}/dist/vid-eds-mcp --samples 1000 > benchmark.md
+          python3 .github/scripts/benchmark.py --binary target/${{ matrix.targets[0] }}/dist/vid-eds-mcp --samples 1000 > benchmark.md
           echo >> benchmark.md
           rustc --version >> benchmark.md
       - name: Package Unix binaries
@@ -87,7 +87,7 @@ jobs:
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false) | [.published_at, .tag_name] | @tsv' > "$RUNNER_TEMP/releases.tsv"
-          python3 scripts/release_report.py dist "$GITHUB_REF_NAME" < "$RUNNER_TEMP/releases.tsv" > dist/report.md
+          python3 .github/scripts/release_report.py dist "$GITHUB_REF_NAME" < "$RUNNER_TEMP/releases.tsv" > dist/report.md
           cat dist/report.md >> "$GITHUB_STEP_SUMMARY"
       - working-directory: dist
         env:

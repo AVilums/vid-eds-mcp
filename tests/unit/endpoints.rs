@@ -173,7 +173,7 @@ fn invalid_locations_and_defaults_fail_closed() {
 #[test]
 #[ignore = "uses the local, untracked VID Swagger snapshot"]
 fn audit_read_contracts() {
-    let bytes = std::fs::read("docs/swagger.json").unwrap();
+    let bytes = std::fs::read(".local/swagger.json").unwrap();
     let catalog = Catalog::parse(&bytes).unwrap();
     let spec: Value = serde_json::from_slice(&bytes).unwrap();
     // Document reads strip these fields by name. Review new binary fields before release.

@@ -21,9 +21,6 @@ rustc-ice-*.txt
 .env.*
 !.env.example
 
-# Local swagger files
-**/swagger.json
+/.local/
 /docs
-
-# Dev scripts
-/scripts/evaluate.py
+**/swagger.json

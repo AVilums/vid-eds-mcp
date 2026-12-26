@@ -3,7 +3,7 @@ use super::*;
 #[test]
 #[ignore = "uses the local, untracked VID Swagger snapshot"]
 fn audit_snapshot() {
-    let spec = std::fs::read("docs/swagger.json").unwrap();
+    let spec = std::fs::read(".local/swagger.json").unwrap();
     let catalog = Arc::new(Catalog::parse(&spec).unwrap());
     let eds = Eds::new(Settings {
         drafts_enabled: true,
