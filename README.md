@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/AVilums/vid-eds-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/AVilums/vid-eds-mcp/actions/workflows/ci.yml)
 [![Licence GNU GPL v2](https://img.shields.io/badge/licence-GPLv2-18786d)](LICENSE)
-[![M8ven Score](https://m8ven.ai/badge/mcp/avilums-vid-eds-mcp-xp72yv)](https://m8ven.ai/mcp/avilums-vid-eds-mcp-xp72yv?s=readme)
+[![M8ven Score](https://m8ven.ai/badge/mcp/avilums/vid-eds-mcp)](https://m8ven.ai/mcp/avilums/vid-eds-mcp?s=readme)
 
 `vid-eds-mcp` ir neoficiāls MCP serveris [VID Elektroniskās deklarēšanas sistēmas (EDS)](https://eds.vid.gov.lv/) lietotājiem. Ar savu klientu vari efektīvi uzmeklēt informāciju, analizēt un izprast pārskatus, deklarācijas un pielikumus, kā arī sagatavot dokumentu melnrakstus iesniegšanai.  **VID EDS API piedāvā `submit` funkcionalitāti, taču dokumentācijā par to nepiemin. Pašlaik, dokumentu iesniegšana notiek manuāli.**
 
