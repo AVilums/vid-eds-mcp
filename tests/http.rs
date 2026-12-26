@@ -83,7 +83,24 @@ fn authenticated_mcp_over_http() {
         "Origin: https://mcp.example.org\r\n",
         list,
     );
-    assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("list_operations"));
+    assert!(reply.starts_with("HTTP/1.1 200"));
+    let payload: serde_json::Value =
+        serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let tools = payload["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 5);
+    let execute = tools
+        .iter()
+        .find(|t| t["name"] == "execute_action")
+        .unwrap();
+    assert_eq!(
+        execute["annotations"],
+        serde_json::json!({
+            "readOnlyHint": false,
+            "destructiveHint": true,
+            "idempotentHint": false,
+            "openWorldHint": false
+        })
+    );
     assert!(
         send(
             addr,

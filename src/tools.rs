@@ -90,7 +90,7 @@ const TOOLS: &[Tool<Eds>] = &[
         "Run a read with the input from get_operation. Use {} for no arguments. For paged VID reads pass next_offset as izlaistIerakstus. Use local/content or local/attachments with a document id."
     ),
     operation!(
-        Access::ReadOnly,
+        Access::Preview,
         preview_action,
         Call,
         "Preview a draft, validation or deletion. The user submits manually in VID EDS. Drafts get structural checks only. Enabled deletion previews read current metadata and content. Review the full input and unresolved_required with the user. Enabled previews expire after 10 minutes."
@@ -99,7 +99,7 @@ const TOOLS: &[Tool<Eds>] = &[
         Access::Action(Eds::actions_enabled),
         execute_action,
         Confirm,
-        "After explicit user approval, execute the exact previewed operation and input once with preview_id and confirm=true. Leave final submission to the user in VID EDS. Never retry automatically. If pending or uncertain, check the document in VID."
+        "Create a draft, request VID validation or delete an eligible document. Require explicit user approval, the exact previewed operation and input, preview_id and confirm=true. Never retry automatically. Check uncertain outcomes in EDS. Submission is manual."
     ),
 ];
 

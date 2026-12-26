@@ -6,6 +6,8 @@
 
 `vid-eds-mcp` ir neoficiāls MCP serveris [VID Elektroniskās deklarēšanas sistēmas (EDS)](https://eds.vid.gov.lv/) lietotājiem. Ar savu klientu vari efektīvi uzmeklēt informāciju, analizēt un izprast pārskatus, deklarācijas un pielikumus, kā arī sagatavot dokumentu melnrakstus iesniegšanai.  **VID EDS API piedāvā `submit` funkcionalitāti, taču dokumentācijā par to nepiemin. Pašlaik, dokumentu iesniegšana notiek manuāli.**
 
+Pirms pieslēgšanās izlasi [privātuma politiku](PRIVACY.md).
+
 ## Kā tas darbojas
 
 Lai minimalizētu nepieciešamību uzturēt precīzu APi; funkcionalitāte balstās uz `Swagger` faila izmantošu kā pamatavotu visām rīku darbībām. Kaut kas lidzīgs šādam procesam: [Swagger-MCP](https://github.com/Vizioz/Swagger-MCP). Klients izmanto dažus rīkus visām veidlapām. Kad vajadzīga konkrēta veidlapa, serveris noskaidro laukus un datu tipus izmantojot Swagger.

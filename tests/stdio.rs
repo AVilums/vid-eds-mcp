@@ -29,8 +29,12 @@ fn session(enabled: bool, test: impl FnOnce(&mut dyn FnMut(Value) -> Value)) {
         assert_eq!(response["id"], msg["id"]);
         response
     };
-    send(
+    let init = send(
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+    );
+    assert_eq!(
+        init["result"]["serverInfo"]["websiteUrl"],
+        env!("CARGO_PKG_HOMEPAGE")
     );
     send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     test(&mut send);
@@ -50,10 +54,16 @@ fn universal_tools_and_read_policy() {
             "execute_read",
             "preview_action",
         ] {
-            assert!(
-                tools
-                    .iter()
-                    .any(|t| t["name"] == name && t["annotations"]["readOnlyHint"] == true)
+            let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+            assert_eq!(
+                tool["annotations"],
+                json!({
+                    "readOnlyHint": true,
+                    "destructiveHint": false,
+                    "idempotentHint": name != "preview_action",
+                    "openWorldHint": false
+                }),
+                "{name}"
             );
         }
         let mut call = |name: &str, args: Value| {

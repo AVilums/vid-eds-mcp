@@ -14,7 +14,11 @@ const INVALID_PARAMS: i64 = -32602;
 const UNSUPPORTED_VERSION: i64 = -32022;
 
 fn server_info() -> Value {
-    json!({"name": env!("CARGO_PKG_NAME"), "version": env!("CARGO_PKG_VERSION")})
+    json!({
+        "name": env!("CARGO_PKG_NAME"),
+        "version": env!("CARGO_PKG_VERSION"),
+        "websiteUrl": env!("CARGO_PKG_HOMEPAGE")
+    })
 }
 
 /// Answers one JSON-RPC message. Notifications and client responses get no reply.
