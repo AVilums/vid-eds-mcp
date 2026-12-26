@@ -1,107 +1,125 @@
-# vid-eds-mcp
+# VID EDS Model Context Protocol
 
-Connect an MCP client to Latvia’s VID EDS API. Search the operation catalog, read reports and declarations, retrieve attachments, or preview a draft. The server runs as one Rust binary over stdio or authenticated HTTP.
+[![CI](https://github.com/AVilums/vid-eds-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/AVilums/vid-eds-mcp/actions/workflows/ci.yml)
+[![Licence GNU GPL v2](https://img.shields.io/badge/licence-GPLv2-18786d)](LICENSE)
 
-**Start read-only.** All three actions are disabled by default. You can explore the public catalog and preview a synthetic draft with an empty environment file.
+`vid-eds-mcp` ir neoficiāls MCP serveris [VID Elektroniskās deklarēšanas sistēmas (EDS)](https://eds.vid.gov.lv/) lietotājiem. Ar savu klientu vari efektīvi uzmeklēt informāciju, analizēt un izprast pārskatus, deklarācijas un pielikumus, kā arī sagatavot dokumentu melnrakstus iesniegšanai.  **VID EDS API piedāvā `submit` funkcionalitāti, taču dokumentācijā par to nepiemin. Pašlaik, dokumentu iesniegšana notiek manuāli.**
 
-## First run
+## Kā tas darbojas
 
-Download the archive for your system and `SHA256SUMS` from the [latest release](https://github.com/AVilums/vid-eds-mcp/releases/latest). Choose Linux x86-64, Windows x86-64, or macOS for Apple Silicon (`aarch64`) or Intel (`x86_64`). Verify the archive’s SHA-256 against its entry and extract it. The executable is `vid-eds-mcp` or `vid-eds-mcp.exe` on Windows.
+Lai minimalizētu nepieciešamību uzturēt precīzu APi; funkcionalitāte balstās uz `Swagger` faila izmantošu kā pamatavotu visām rīku darbībām. Kaut kas lidzīgs šādam procesam: [Swagger-MCP](https://github.com/Vizioz/Swagger-MCP). Klients izmanto dažus rīkus visām veidlapām. Kad vajadzīga konkrēta veidlapa, serveris noskaidro laukus un datu tipus izmantojot Swagger.
 
-To build from source with stable Rust, run `cargo build --locked --profile dist`. The binary is in `target/dist/`.
+```mermaid
+sequenceDiagram
+    participant K as MCP klients
+    participant S as vid-eds-mcp
+    participant V as VID EDS
+    K->>S: Atrodi veidlapu
+    opt Katalogs vēl nav ielādēts
+        S->>V: Pieprasa publisko Swagger aprakstu
+        V-->>S: Darbības un datu struktūras
+        S->>S: Izveido katalogu procesa atmiņā
+    end
+    S-->>K: Veidlapas lauki un pieejamās darbības
+    K->>S: Pārbaudi melnraksta datus
+    S-->>K: Priekšskatījums un brīdinājumi
+    opt Izveide ir ieslēgta un klients apstiprina darbību
+        K->>S: Izveido melnrakstu
+        S->>V: Nosūta pārbaudītos datus ar EDS talonu
+        V-->>S: Dokumenta ID
+        S-->>K: Dokumenta ID
+    end
+```
 
-1. Run `./vid-eds-mcp --version` from the executable’s directory.
-2. Create a private environment file outside the repository. You can start with an empty file or copy [.env.example](.env.example). Keep credentials out of prompts and client configuration.
-3. Configure your MCP client to launch the executable over stdio. Replace both paths in this example with absolute paths on your machine.
+[Swagger lasītājs](src/swagger/mod.rs) ielādē dokumentu vienreiz katrā servera procesā. [Shēmu veidotājs](src/swagger/schema.rs) seko vietējām `$ref` atsaucēm, lai noteiktu lauku struktūru. Veidlapas izpētei un melnraksta priekšskatījumam pietiek ar publisko aprakstu.
+
+VID izmanto amizanti daudz `GET`endpoints (pat dokumentu pārbaudei u.c.). [Serveris atsevišķi nosaka](src/eds/routes.rs), pieejamās darbības un to definējumus.
+
+## VID EDS API un MCP iespējas
+
+| Ko piedāvā VID | Ko vari darīt MCP klientā |
+| --- | --- |
+| Veidlapas un to versijas | Atrast vajadzīgo versiju, noskaidrot obligātos laukus un pārbaudīt ievadi bez EDS talona. |
+| Pārskati un reģistri | Pārbaudīt budžeta maksājumu stāvokli, skatīt maksājumu darījumus, darbinieku darba periodus, struktūrvienības un amatpersonas. |
+| Dokumenti un pielikumi | Atlasīt dokumentus, pārbaudīt statusu, lasīt saturu un lejupielādēt izvēlētu pielikumu. |
+| Melnraksti un pārbaude | Izveidot melnrakstu EDS un atsevišķi pieprasīt VID pārbaudi. Katru iespēju ieslēdz atsevišķi. |
+| Dzēšana | Pēc atsevišķas atļaujas dzēst dokumentu, ja VID atgriež `VarDzest: true`. Tas var attiekties arī uz dokumentiem, kas nav melnraksti. |
+| Iesniegšana un piekļuves talonu pārvaldība | Šīs darbības veic pats EDS. MCP serveris tās neizpilda. |
+
+[VID publiskajā katalogā](https://eds.vid.gov.lv/api/help/docs/default) 2026. gada 26. decembrī bija 167 darbības. No tām 148 bija paredzētas 74 veidlapu versiju lasīšanai un melnrakstu izveidei. Pieejamie dati ir atkarīgi no tavām EDS tiesībām.
+
+## Lietošanas piemēri (Will be finalised)
+
+Neesmu spējis plaši iztestēt funkcijas, taču API darbību piedāvājums ir plašs, kā arī pats MCP nosedz visu pieejamo funkcionalitāti. Pielietojums viennozīmīgi atšķiries starp privātām un juridiskām personām, bet iesaku iztestēt savas ieceres (un reģistrēt problēmu, ja kkas neiet [šeit](https://github.com/AVilums/vid-eds-mcp/issues).
+
+Zemāk ir daži piemēri, kuros to var pielietot kā privātpersona.  
+  
+### Nodokļu optimizācija
+To be continued...
+
+### Dokumentu/Ziņu paskaidrošana
+To be continued...
+  
+### Atrodi deklarāciju un tās pielikumus
+
+> Atrodi manas pēdējās piecas deklarācijas. Parādi dokumenta ID, nosaukumu un statusu. Kad izvēlēšos dokumentu, apkopo tā saturu un uzskaiti pielikumus. Pirms jebkura faila lejupielādes pajautā man.
+
+### Deklarāciju sagatavošana
+ To be continued...
+
+
+## Deployment
+
+Izvēlies **stdio**, ja MCP klients var pats palaist programmu tavā datorā, piem. CLI vai desktop applikācijas. Ja klientam vajadzīga HTTP adrese, palaid serveri ar **Docker Compose**.
+
+Abos gadījumos sagatavo projektu un privātu konfigurācijas failu ārpus tā. Linux un macOS vari izmantot šādas komandas.
+
+```sh
+git clone https://github.com/AVilums/vid-eds-mcp.git
+cd vid-eds-mcp
+mkdir -p "$HOME/.config/vid-eds-mcp"
+touch "$HOME/.config/vid-eds-mcp/eds.env"
+chmod 600 "$HOME/.config/vid-eds-mcp/eds.env"
+```
+
+Lai piekļūtu saviem datiem, failā `eds.env` iestati `VID_EDS_KEY` vērtību atbilstoši [paraugam](.env.example). Izmanto [EDS piekļuves talonu](https://www.vid.gov.lv/lv/eds-api-servisa-apraksts) bez prefiksa `Bearer`. Talonu glabā tikai serverī.
+
+### stdio
+
+Ar stabilo Rust rīku komplektu kompilē programmu projekta mapē.
+
+```sh
+cargo build --locked --profile dist
+```
+
+Klienta konfigurācijā norādi abus pilnos ceļus. Klients pats palaidīs serveri, neatverot tīkla portu. Publisko katalogu vari izpētīt arī ar tukšu `eds.env`, ja klienta vidē nav iestatīti `VID_EDS_*` mainīgie.
 
 ```json
 {
   "mcpServers": {
     "vid-eds": {
-      "command": "/absolute/path/vid-eds-mcp",
-      "args": ["--env-file", "/absolute/path/vid-eds.env"]
+      "command": "/home/anna/vid-eds-mcp/target/dist/vid-eds-mcp",
+      "args": ["--env-file", "/home/anna/.config/vid-eds-mcp/eds.env"]
     }
   }
 }
 ```
 
-With no command the server waits for MCP messages on stdin. The process environment takes precedence over the file. Omitting `--env-file` loads `.env` from the working directory if present. Restart the server after changing settings.
+### Docker Compose
 
-### Try it without taxpayer data
-
-Ask your client to run these two prompts in order. Both use VID’s public Swagger catalog, fetched on demand and cached for the process lifetime.
-
-> Find MNv6 using list_operations. Inspect POST /api/doc/mnv6 with get_operation. Show the required fields and whether draft creation is enabled.
-
-> Use preview_action for POST /api/doc/mnv6 with exactly this synthetic input. Show any warnings and stop after the preview.
-
-```json
-{"Gads":2026,"Ceturksnis":1,"Epasts":"test@example.invalid","Talrunis":"00000000","R1_1":100,"R1_2":200,"R1_3":300}
-```
-
-With defaults, expect `enabled: false` and `preview_id: null`. Change `Ceturksnis` to `5` to check the error path. The preview should identify the invalid field. Keep these sample values out of real filings.
-
-### Check the VID connection
-
-Set `VID_EDS_KEY` in the private file to your EDS bearer token, without the `Bearer` prefix. Run the following from the binary directory.
+Papildus `VID_EDS_KEY` failā `eds.env` iestati `VID_EDS_ACCESS_KEY`. Tā ir atsevišķa MCP klienta piekļuves atslēga. Ģenerē to ar `openssl rand -hex 32` un palaid serveri no projekta mapes.
 
 ```sh
-./vid-eds-mcp --env-file /absolute/path/vid-eds.env status
+docker compose --env-file "$HOME/.config/vid-eds-mcp/eds.env" up --build -d
 ```
 
-The command prints the number of document states returned by VID. Each taxpayer report and action has its own permissions. To check the MCP connection after restarting, ask the client to call `execute_read` with `{"operation":"GET /api/doc/states","input":{}}`.
+Klientā norādi `http://127.0.0.1:8081/mcp` un autentifikācijai izmanto `VID_EDS_ACCESS_KEY` kā Bearer atslēgu. [Compose konfigurācija](compose.yml) ļauj pieslēgties tikai no šī datora. **Visi klienti ar šo atslēgu izmanto vienu EDS identitāti un tās tiesības.**
 
-## Working with operations
+> [!CAUTION]
+> Pēc noklusējuma serveris ļauj lasīt datus un sagatavot priekšskatījumus. Lai veidotu melnrakstus vai pieprasītu VID pārbaudi, failā `eds.env` iestati attiecīgi `VID_EDS_ENABLE_DRAFTS=true` vai `VID_EDS_ENABLE_VALIDATION=true`. Pēc izmaiņām pārstartē stdio klientu vai atkārto Compose komandu. Katru `execute_action` izsaukumu apstiprini pats.
+>
+> Compose konfigurācijā dzēšana ir izslēgta. Ja stdio režīmā ieslēdz `VID_EDS_ENABLE_DELETION=true`, vari dzēst jebkuru dokumentu, kuram VID atgriež `VarDzest: true`, arī tad, ja tas vairs nav melnraksts.
 
-| Tool | How to use it |
-| --- | --- |
-| `list_operations` | Search with `query`. Pass `next_offset` back as `offset` for another page. The default is 25 entries, maximum 100. |
-| `get_operation` | Copy an exact operation key. Inspect `access`, `enabled` and `input_schema`. Keep VID’s field names and capitalization. |
-| `execute_read` | Provide an operation and an input object. Use `{}` for an empty input. For paged VID reads pass `next_offset` as `izlaistIerakstus`. A null offset ends pagination. |
-| `preview_action` | Check a draft’s declared structure or preview a document action. Review the full input and any `unresolved_required` warnings. VID determines business validity. |
-| `execute_action` | Available when at least one action is enabled. Requires the exact operation and input, a single-use `preview_id` and `confirm: true` after explicit user approval. |
+---
 
-For a document ID returned by `GET /api/doc`, use `local/content` to resolve its version automatically and omit file bytes. Use `local/attachments` to list metadata, then `local/attachment` with the same `id` and a returned `attachment_id` to fetch an available file as an embedded resource.
-
-The request limit is 1 MiB. Document reads accept up to 8 MiB from VID and return up to 2 MiB of filtered form JSON. Individual file downloads are limited to 4 MiB decoded. Reports, declarations and attachments can contain personal data. Choose a client and model appropriate for that data.
-
-## Optional HTTP transport
-
-Set `VID_EDS_ACCESS_KEY` to a separate random secret of at least 32 printable ASCII characters without spaces. For example, generate one with `openssl rand -hex 32`. Keep the EDS credential on the server.
-
-```sh
-./vid-eds-mcp --env-file /absolute/path/vid-eds.env serve
-```
-
-Connect to `http://127.0.0.1:8081/mcp` using the access key as the HTTP bearer token. Every client with this key uses the same server-side VID identity and enabled actions. Keep the listener on loopback for local testing. For a reverse proxy, use HTTPS and set `VID_EDS_PUBLIC_HOST` to the forwarded hostname including any nonstandard port. `VID_EDS_BIND` selects the listening IP and port.
-
-From a source checkout, `docker compose --env-file /absolute/path/vid-eds.env up --build` also serves HTTP on loopback. Compose requires both keys and forwards the draft and validation switches only.
-
-## From draft to filing
-
-After reviewing the input, create the draft and keep the returned document ID. If validation is enabled, preview and confirm validation separately. Check the document status and resolve errors before filing. When it is ready, open [VID EDS](https://eds.vid.gov.lv/), review the document and submit it yourself.
-
-The catalog may list VID’s submit endpoint as unsupported. The old `VID_EDS_ENABLE_SUBMISSION` flag is ignored by this build. Remove it from older configurations and restart the updated server.
-
-## Enabling actions
-
-Set only the flags you need to the literal value `true` and restart the server.
-
-| Environment variable | Permission |
-| --- | --- |
-| `VID_EDS_ENABLE_DRAFTS` | Create a draft from a supported form |
-| `VID_EDS_ENABLE_VALIDATION` | Request VID validation of an existing document |
-| `VID_EDS_ENABLE_DELETION` | Delete an eligible document |
-
-Enabled deletion previews read the current document and its contents. Execution checks eligibility and compares the document again. Preview IDs expire after ten minutes, belong to one process and can be evicted when more than 64 reviews are outstanding. Review a fresh preview after any change or restart.
-
-If an action times out, returns `pending: true` or reports an uncertain outcome, check the document in VID before taking further action. Never automatically repeat an action.
-
-## Troubleshooting
-
-| Symptom | Check |
-| --- | --- |
-| `status` works but discovery fails | Discovery uses a separate public VID endpoint. Retry a read later if it times out. Restart to refresh an already cached catalog. |
-| HTTP client gets 401 | Check the MCP bearer against `VID_EDS_ACCESS_KEY`. An EDS 401 inside a tool result points to `VID_EDS_KEY`. |
-| EDS returns 403 or 429 | Check the operation’s VID permissions for 403. For 429, observe the reported wait time before retrying a read. |
-| An action is absent or disabled | Check its flag, the selected process and the operation’s current schema. A supported route still needs VID permission. |
+[GNU GPL v2 licence](LICENSE) · [Pirmkods](src) · [Testi](tests) · [Ziņot par problēmu](https://github.com/AVilums/vid-eds-mcp/issues) — pirms publicēšanas izņem piekļuves datus un nodokļu maksātāju informāciju.
