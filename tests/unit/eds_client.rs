@@ -133,6 +133,10 @@ fn confirmed_draft_round_trip() {
     changed["R1_1"] = json!(1.26);
     assert!(eds.execute_action(op, &changed, id, true).is_err());
     assert!(eds.execute_action(op, &form, id, false).is_err());
+    assert!(
+        eds.execute_action("POST /api/doc/mnv7", &form, id, true)
+            .is_err()
+    );
     let draft = eds.execute_action(op, &form, id, true).unwrap();
     assert_eq!(draft, json!({"operation":op,"id":42}));
     assert_eq!(cached(), 1);

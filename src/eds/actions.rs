@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     http::{Method, Reply},
-    swagger::Catalog,
+    swagger,
 };
 use ring::digest::{self, Digest, SHA256};
 use serde::Deserialize;
@@ -35,11 +35,21 @@ impl Eds {
         match route {
             Route::Draft(_) => {
                 let catalog = self.catalog()?;
-                let schema = catalog.check_draft(operation, data)?;
+                let schema = catalog.input_schema(operation)?;
+                if data.as_object().is_none_or(|m| m.is_empty()) {
+                    return Err(Error::InvalidInput("Expected a nonempty declaration"));
+                }
+                swagger::validate(schema, data).map_err(Error::Schema)?;
                 draft_warnings(schema, &mut result);
             }
             Route::Validate | Route::Delete => {
-                let id = self.checked_document_id(enabled.then_some(operation), data)?;
+                let id = document_id(data)?;
+                // Disabled document actions can still be previewed offline.
+                if enabled {
+                    let catalog = self.catalog()?;
+                    swagger::validate(catalog.input_schema(operation)?, data)
+                        .map_err(Error::Schema)?;
+                }
                 if enabled && route == Route::Delete {
                     let (details, hash) = self.review_deletion(id)?;
                     result["summary"] = details;
@@ -73,37 +83,20 @@ impl Eds {
         if !route.action_enabled(self) {
             return Err(Error::InvalidInput("Action disabled or unsupported"));
         }
+        // The catalog is immutable for this process. Only an exact match to the
+        // validated preview can consume it, even when two confirmations race.
         let body = data.to_string();
         let state = self.previews.consume(id, binding(operation, &body))?;
         match route {
             Route::Draft(code) => {
-                self.catalog()?.check_draft(operation, data)?;
                 let request = self.authenticated(&format!("doc/{code}"))?;
                 let id = draft_result(request.action(Method::Post(&body)))?;
                 Ok(json!({"operation":operation,"id":id}))
             }
-            Route::Validate | Route::Delete => {
-                let id = self.checked_document_id(Some(operation), data)?;
-                if route == Route::Delete {
-                    self.delete_document(id, state)
-                } else {
-                    self.validate_document(id)
-                }
-            }
+            Route::Validate => self.validate_document(document_id(data)?),
+            Route::Delete => self.delete_document(document_id(data)?, state),
             _ => Err(Error::InvalidInput("Unsupported action")),
         }
-    }
-
-    fn checked_document_id(&self, schema_key: Option<&str>, data: &Value) -> Result<i32, Error> {
-        let id = i32::deserialize(&data["id"])
-            .ok()
-            .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
-            .ok_or(Error::InvalidInput("Expected only a positive document id"))?;
-        if let Some(key) = schema_key {
-            let catalog = self.catalog()?;
-            crate::swagger::validate(catalog.input_schema(key)?, data).map_err(Error::Schema)?;
-        }
-        Ok(id)
     }
 
     fn validate_document(&self, id: i32) -> Result<Value, Error> {
@@ -169,15 +162,11 @@ impl Eds {
     }
 }
 
-impl Catalog {
-    fn check_draft(&self, key: &str, data: &Value) -> Result<&Value, Error> {
-        let schema = self.input_schema(key)?;
-        if data.as_object().is_none_or(|m| m.is_empty()) {
-            return Err(Error::InvalidInput("Expected a nonempty declaration"));
-        }
-        crate::swagger::validate(schema, data).map_err(Error::Schema)?;
-        Ok(schema)
-    }
+fn document_id(data: &Value) -> Result<i32, Error> {
+    i32::deserialize(&data["id"])
+        .ok()
+        .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
+        .ok_or(Error::InvalidInput("Expected only a positive document id"))
 }
 
 pub(super) fn draft_warnings(schema: &Value, result: &mut Value) {
