@@ -99,7 +99,7 @@ const TOOLS: &[Tool<Eds>] = &[
         Access::Action(Eds::actions_enabled),
         execute_action,
         Confirm,
-        "Create a draft, request VID validation or delete an eligible document. Require explicit user approval, the exact previewed operation and input, preview_id and confirm=true. Never retry automatically. Check uncertain outcomes in EDS. Submission is manual."
+        "Create a draft, request VID validation or delete an eligible document. Require explicit user approval, the exact previewed operation and input, preview_id and confirm=true. Validation is asynchronous. Use execute_read with follow_up for current feedback, which may be stale. Never retry automatically. Check uncertain outcomes in EDS. Submission is manual."
     ),
 ];
 

@@ -128,9 +128,6 @@ impl Eds {
         let op = &catalog.operations.get(key).ok_or(Error::Swagger)?.spec;
         prepare(key, op, &mut input)?;
         if let Route::Content(code) = kind {
-            if !routes::content_contract(code, op, &catalog) {
-                return Err(Error::Swagger);
-            }
             return self.form_request(document_id(&input)?, code)?.content();
         }
 

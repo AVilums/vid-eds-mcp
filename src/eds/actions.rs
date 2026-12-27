@@ -1,8 +1,7 @@
 use super::{
     Eds, Error, Route,
-    client::DEFAULT_JSON_LIMIT,
     documents::content_route,
-    routes::{self, DELETE, DETAILS},
+    routes::{self, DELETE, DETAILS, VALIDATE},
 };
 use crate::http::{Method, Reply};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -10,7 +9,7 @@ use ring::{
     digest::{self, Digest, SHA256},
     rand::{SecureRandom, SystemRandom},
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -100,16 +99,7 @@ impl Eds {
                 Ok(json!({"operation":operation,"id":id}))
             }
             Route::Validate => self.validate_document(self.checked_document_id(route, data)?),
-            Route::Delete => {
-                let id = self.checked_document_id(route, data)?;
-                let (_, current) = self.review_deletion(id)?;
-                if state.as_ref().map(|d| d.as_ref()) != Some(current.as_ref()) {
-                    return Err(Error::InvalidInput(
-                        "Document changed. Review a new preview before confirming",
-                    ));
-                }
-                self.delete_document(id)
-            }
+            Route::Delete => self.delete_document(self.checked_document_id(route, data)?, state),
             _ => Err(Error::InvalidInput("Unsupported action")),
         }
     }
@@ -184,89 +174,26 @@ fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
     }
 }
 
-#[derive(Deserialize)]
-struct DocumentDetails {
-    #[serde(rename = "Id")]
-    id: i32,
-    #[serde(rename = "StatussId")]
-    status_id: i32,
-    #[serde(rename = "Statuss")]
-    status: String,
-    #[serde(rename = "ParbaudesRezultats")]
-    validation: Option<Validation>,
-}
-
-#[derive(Deserialize, Serialize, PartialEq)]
-struct Validation {
-    #[serde(alias = "Kluda")]
-    errors: Option<Vec<String>>,
-    #[serde(alias = "Bridinajums")]
-    warnings: Option<Vec<String>>,
-    #[serde(alias = "Informacija")]
-    information: Option<Vec<String>>,
-    #[serde(alias = "Apstiprinajums")]
-    confirmations: Option<Vec<String>>,
-}
-
 impl Eds {
-    fn document_details(&self, id: i32) -> Result<DocumentDetails, Error> {
-        let details: DocumentDetails = self.document_request(id)?.json(DEFAULT_JSON_LIMIT)?;
-        if details.id != id {
-            return Err(Error::InvalidResponse);
-        }
-        Ok(details)
-    }
-
     fn validate_document(&self, id: i32) -> Result<Value, Error> {
         if !self.settings.validation_enabled {
             return Err(Error::InvalidInput("Document validation is disabled"));
         }
-        let before = self.document_details(id)?;
-        // Despite using GET, this starts a job. Only the subsequent reads may repeat.
+        self.read(DETAILS, json!({"id": id}))?;
+        // This GET starts a job. VID gives no job ID to correlate later feedback.
         let request = self.authenticated(&format!("doc/{id}/validate"))?;
         match request.action(Method::Get) {
-            Ok(reply) if reply.status == 202 => {}
-            Err(e @ (Error::Status(400..=499) | Error::RateLimited(_))) => return Err(e),
-            _ => return Err(Error::ValidationUnknown),
+            Ok(reply) if reply.status == 202 => Ok(json!({
+                "operation": VALIDATE, "id": id, "request_accepted": true, "pending": true,
+                "follow_up": {"operation": DETAILS, "input": {"id": id}}
+            })),
+            Err(e @ (Error::Status(400..=499) | Error::RateLimited(_))) => Err(e),
+            _ => Err(Error::ValidationUnknown),
         }
-
-        let mut result = json!({
-            "id":id, "status_id":null, "status":null, "request_accepted":true,
-            "pending":true, "validation":null, "follow_up_error":null
-        });
-        // Only the follow-up reads may repeat after a 202.
-        for delay in [500, 1000, 1500] {
-            std::thread::sleep(Duration::from_millis(delay));
-            let after = match self.document_details(id) {
-                Ok(details) => details,
-                Err(error) => {
-                    result["follow_up_error"] = json!(error.to_string());
-                    break;
-                }
-            };
-            result["status_id"] = json!(after.status_id);
-            result["status"] = json!(after.status);
-            if fresh_result(&before, &after) {
-                result["pending"] = json!(false);
-                result["validation"] = json!(after.validation);
-                break;
-            }
-        }
-        Ok(result)
     }
-}
 
-// VID gives no job ID. Only report a change to ready (0) or erroneous (1)
-// or changed feedback in those states. Unchanged feedback may be stale.
-fn fresh_result(before: &DocumentDetails, after: &DocumentDetails) -> bool {
-    matches!(after.status_id, 0 | 1)
-        && (after.status_id != before.status_id || after.validation != before.validation)
-}
-
-// Bind deletion approval to a fresh document snapshot.
-impl Eds {
+    // Bind deletion approval to a fresh document snapshot.
     fn review_deletion(&self, id: i32) -> Result<(Value, Digest), Error> {
-        let catalog = self.catalog()?;
         let mut details = self.read(DETAILS, json!({"id":id}))?;
         if details["VarDzest"] != true {
             return Err(Error::InvalidInput(
@@ -277,14 +204,6 @@ impl Eds {
             .as_str()
             .and_then(content_route)
             .ok_or(Error::InvalidResponse)?;
-        let key = format!("GET /api/doc/{code}/{{id}}");
-        if !catalog
-            .operations
-            .get(&key)
-            .is_some_and(|op| routes::content_contract(&code, &op.spec, &catalog))
-        {
-            return Err(Error::Swagger);
-        }
         // Compare the entire form including file bytes, without storing it in the preview.
         let form = self.form_request(id, &code)?.full_form()?;
         if form.as_object().is_none_or(|o| o.is_empty()) {
@@ -299,9 +218,15 @@ impl Eds {
         Ok((details, hash.finish()))
     }
 
-    fn delete_document(&self, id: i32) -> Result<Value, Error> {
+    fn delete_document(&self, id: i32, reviewed: Option<Digest>) -> Result<Value, Error> {
         if !self.settings.deletion_enabled {
             return Err(Error::InvalidInput("Document deletion disabled"));
+        }
+        let (_, current) = self.review_deletion(id)?;
+        if reviewed.is_none_or(|hash| hash.as_ref() != current.as_ref()) {
+            return Err(Error::InvalidInput(
+                "Document changed. Review a new preview before confirming",
+            ));
         }
         match self.document_request(id)?.action(Method::Delete) {
             Ok(reply) if reply.status == 204 => {

@@ -66,6 +66,13 @@ impl Eds {
 
     pub(super) fn form_request(&self, id: i32, code: &str) -> Result<EdsRequest<'_>, Error> {
         validate_document_id(id)?;
+        // Every form download, including local helpers and deletion review, needs a matching model.
+        let catalog = self.catalog()?;
+        let key = format!("GET /api/doc/{code}/{{id}}");
+        let op = catalog.operations.get(&key).ok_or(Error::Swagger)?;
+        if !routes::content_contract(code, &op.spec, &catalog) {
+            return Err(Error::Swagger);
+        }
         self.authenticated(&format!("doc/{code}/{id}"))
     }
 }
