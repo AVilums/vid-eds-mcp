@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    eds::{Attachment, Eds, Error},
+    eds::{Attachment, Eds, Error, View},
     mcp::{self, Access, Registry, Tool},
 };
 use schemars::JsonSchema;
@@ -198,25 +198,22 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     let mut total = 0;
     let remote = catalog.operations.iter().map(|(key, op)| {
         let summary = op.spec["summary"].as_str().unwrap_or_default();
-        (key.as_str(), summary, Some(op))
+        let id = op.spec["operationId"].as_str().unwrap_or_default();
+        (key.as_str(), summary, id)
     });
-    let local = LOCAL.iter().map(|read| (read.key, read.summary, None));
-    for (key, summary, op) in remote.chain(local) {
-        if !query.is_empty() {
-            let id = op
-                .and_then(|op| op.spec["operationId"].as_str())
-                .unwrap_or_default();
-            if !matches_query(&query, key, summary, id) {
-                continue;
-            }
+    let local = LOCAL.iter().map(|read| (read.key, read.summary, ""));
+    for (key, summary, id) in remote.chain(local) {
+        if !query.is_empty() && !matches_query(&query, key, summary, id) {
+            continue;
         }
         total += 1;
         if total <= args.offset || items.len() == limit {
             continue;
         }
-        items.push(match op {
-            Some(op) => catalog.summary(eds, key, op),
-            None => json!({"operation":key,"access":"read","enabled":true,"summary":summary}),
+        items.push(if local_read(key).is_some() {
+            json!({"operation":key,"access":"read","enabled":true,"summary":summary})
+        } else {
+            catalog.describe(eds, key, View::Summary)?
         });
     }
     let end = args.offset + items.len();
@@ -234,7 +231,9 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
             "description":read.summary, "input_schema":(read.schema)()
         })));
     }
-    eds.catalog()?.describe(eds, key).map(mcp::json_result)
+    eds.catalog()?
+        .describe(eds, key, View::Details)
+        .map(mcp::json_result)
 }
 
 fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {

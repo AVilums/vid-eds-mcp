@@ -3,51 +3,48 @@ use super::{Eds, Error, Route, queries};
 use crate::swagger::{Catalog, Operation};
 use serde_json::Value;
 
+pub enum View {
+    Summary,
+    Details,
+}
+
 impl Catalog {
-    pub fn summary(&self, eds: &Eds, key: &str, op: &Operation) -> Value {
-        let mut result = self.metadata(eds, key, op, Route::parse(key));
-        result["summary"] = Value::from(op.spec["summary"].as_str().unwrap_or_default());
-        result
-    }
-
-    fn metadata(&self, eds: &Eds, key: &str, op: &Operation, route: Route<'_>) -> Value {
-        let (kind, enabled) = match route {
-            Route::Read => ("read", true),
-            Route::Content(code) => ("read", self.content_contract(&op.spec, code)),
-            Route::Unsupported => ("unsupported", false),
-            route => (
-                "action",
-                route.action_enabled(eds) && self.schema_for(key, op).is_ok(),
-            ),
-        };
-        serde_json::json!({
-            "operation": key, "access": kind, "enabled": enabled
-        })
-    }
-
-    pub fn describe(&self, eds: &Eds, key: &str) -> Result<Value, Error> {
+    pub fn describe(&self, eds: &Eds, key: &str, view: View) -> Result<Value, Error> {
         let op = self
             .operations
             .get(key)
             .ok_or(Error::InvalidInput("Unknown operation"))?;
         let route = Route::parse(key);
-        let mut result = self.metadata(eds, key, op, route);
+        let (access, enabled) = match route {
+            Route::Read => ("read", true),
+            Route::Content(code) => ("read", self.content_contract(&op.spec, code)),
+            Route::Unsupported => ("unsupported", false),
+            action => (
+                "action",
+                action.action_enabled(eds) && self.cached_schema(key, op).is_ok(),
+            ),
+        };
+        let mut result = serde_json::json!({"operation":key,"access":access,"enabled":enabled});
+        if matches!(view, View::Summary) {
+            result["summary"] = Value::from(op.spec["summary"].as_str().unwrap_or_default());
+            return Ok(result);
+        }
         result["summary"] = op.spec["summary"].clone();
         result["responses"] = op.spec["responses"].clone();
         if route != Route::Unsupported {
-            let schema = self.schema_for(key, op)?;
-            super::actions::draft_warnings(schema, &mut result);
-            result["input_schema"] = schema.clone();
+            let input = self.cached_schema(key, op)?;
+            super::actions::draft_warnings(input, &mut result);
+            result["input_schema"] = input.clone();
         }
         Ok(result)
     }
 
     pub fn input_schema(&self, key: &str) -> Result<&Value, Error> {
         let op = self.operations.get(key).ok_or(Error::Swagger)?;
-        self.schema_for(key, op)
+        self.cached_schema(key, op)
     }
 
-    pub(super) fn schema_for<'a>(&self, key: &str, op: &'a Operation) -> Result<&'a Value, Error> {
+    fn cached_schema<'a>(&self, key: &str, op: &'a Operation) -> Result<&'a Value, Error> {
         op.input_schema
             .get_or_init(|| self.build_schema(key, &op.spec))
             .as_ref()

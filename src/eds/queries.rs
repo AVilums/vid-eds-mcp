@@ -25,45 +25,36 @@ impl Eds {
         if !kind.is_read() {
             return Err(Error::InvalidInput("Not an approved read operation"));
         }
-        let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
         let catalog = self.catalog()?;
-        let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
-        prepare(key, catalog.schema_for(key, op)?, &mut input)?;
+        prepare(key, catalog.input_schema(key)?, &mut input)?;
         if let Route::Content(code) = kind {
-            // The cached schema already verifies the form model and positive path ID.
             let id = document_id(&input)?;
             return self.authenticated(&format!("doc/{code}/{id}"))?.content();
         }
 
-        let id = (key == routes::DETAILS)
-            .then(|| document_id(&input))
-            .transpose()?;
-        let (mut request, limit) = match id {
-            Some(id) => {
-                input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
-                (self.document_request(id)?, DEFAULT_JSON_LIMIT)
-            }
-            None if route == DOCUMENT_STATES => (self.authenticated(route)?, DOCUMENT_STATES_LIMIT),
-            None => (self.authenticated(route)?, DEFAULT_JSON_LIMIT),
+        let path = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
+        let limit = if path == DOCUMENT_STATES {
+            DOCUMENT_STATES_LIMIT
+        } else {
+            DEFAULT_JSON_LIMIT
+        };
+        let (mut request, document) = if key == routes::DETAILS {
+            let id = document_id(&input)?;
+            input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
+            (self.document_request(id)?, Some(id))
+        } else {
+            (self.authenticated(path)?, None)
         };
         if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
             request = request.query(&swagger::read::query(&input).ok_or(Error::Swagger)?)?
         }
         let mut data: Value = request.json(limit)?;
+        let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
         catalog
             .filter_response(&op.spec["responses"]["200"]["schema"], &mut data, for_model)
             .ok_or(Error::InvalidResponse)?;
-        if let Some(id) = id {
-            if data["Id"] != id {
-                return Err(Error::InvalidResponse);
-            }
-            if data["DokumentaVersija"]
-                .as_str()
-                .is_none_or(|s| s.trim().is_empty())
-                && let Ok(version) = self.listed_document_version(id)
-            {
-                data["DokumentaVersija"] = json!(version)
-            }
+        if let Some(id) = document {
+            self.complete_document_details(id, &mut data)?;
         }
         page(key, &input, data)
     }

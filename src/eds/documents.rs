@@ -30,7 +30,21 @@ impl Eds {
         self.authenticated(&format!("doc/{id}"))
     }
 
-    pub(super) fn listed_document_version(&self, id: i32) -> Result<String, Error> {
+    pub(super) fn complete_document_details(&self, id: i32, data: &mut Value) -> Result<(), Error> {
+        if data["Id"] != id {
+            return Err(Error::InvalidResponse);
+        }
+        if data["DokumentaVersija"]
+            .as_str()
+            .is_none_or(|s| s.trim().is_empty())
+            && let Ok(version) = self.listed_document_version(id)
+        {
+            data["DokumentaVersija"] = json!(version)
+        }
+        Ok(())
+    }
+
+    fn listed_document_version(&self, id: i32) -> Result<String, Error> {
         validate_document_id(id)?;
         let documents: Vec<Document> = self
             .authenticated("doc")?

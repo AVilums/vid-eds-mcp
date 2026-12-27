@@ -242,10 +242,7 @@ fn audit_read_contracts() {
         }
         prepare(key, s, &mut input).unwrap_or_else(|e| panic!("{key} {e}"));
         if let Route::Content(code) = Route::parse(key) {
-            assert!(
-                catalog.content_contract(&catalog.operations[key].spec, code),
-                "{key}"
-            );
+            assert!(catalog.content_contract(op, code), "{key}");
             continue;
         }
         let rule = &op["responses"]["200"]["schema"];

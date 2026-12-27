@@ -672,10 +672,14 @@ fn cached_schemas_do_not_grant_action_access() {
             })
         };
         let op = &catalog.operations[VALIDATE];
-        let listed = catalog.summary(&eds, VALIDATE, op);
+        let listed = catalog
+            .describe(&eds, VALIDATE, crate::eds::View::Summary)
+            .unwrap();
         assert_eq!(listed["access"], "action");
         assert_eq!(listed["enabled"], enabled);
-        let details = catalog.describe(&eds, VALIDATE).unwrap();
+        let details = catalog
+            .describe(&eds, VALIDATE, crate::eds::View::Details)
+            .unwrap();
         assert_eq!(details["enabled"], listed["enabled"]);
         assert_eq!(details["access"], listed["access"]);
         assert!(op.input_schema.get().unwrap().is_some());
