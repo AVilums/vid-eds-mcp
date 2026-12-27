@@ -1,14 +1,14 @@
+//! Prepare, execute and page approved reads using native VID parameters.
 use super::{
     Eds, Error, Route,
-    client::DEFAULT_JSON_LIMIT,
+    client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES, DOCUMENT_STATES_LIMIT},
+    fields::for_model,
     routes::{self, PAYMENTS, POSITIONS, TAXI},
 };
 use crate::swagger;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-const DOCUMENT_STATES: &str = "doc/states";
-const DOCUMENT_STATES_LIMIT: usize = 64 * 1024;
 const LIMIT: &str = "atgrieztIerakstus";
 const OFFSET: &str = "izlaistIerakstus";
 const RANGES: [(&str, &str); 5] = [
@@ -19,7 +19,57 @@ const RANGES: [(&str, &str); 5] = [
     ("datumsLidzIntervalsNo", "datumsLidzIntervalsLidz"),
 ];
 
-pub fn schema(key: &str, op: &Value) -> Result<Value, Error> {
+impl Eds {
+    pub fn read(&self, key: &str, mut input: Value) -> Result<Value, Error> {
+        let kind = Route::parse(key);
+        if !kind.is_read() {
+            return Err(Error::InvalidInput("Not an approved read operation"));
+        }
+        let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
+        let catalog = self.catalog()?;
+        let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
+        prepare(key, catalog.schema_for(key, op)?, &mut input)?;
+        if let Route::Content(code) = kind {
+            // The cached schema already verifies the form model and positive path ID.
+            let id = document_id(&input)?;
+            return self.authenticated(&format!("doc/{code}/{id}"))?.content();
+        }
+
+        let id = (key == routes::DETAILS)
+            .then(|| document_id(&input))
+            .transpose()?;
+        let (mut request, limit) = match id {
+            Some(id) => {
+                input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
+                (self.document_request(id)?, DEFAULT_JSON_LIMIT)
+            }
+            None if route == DOCUMENT_STATES => (self.authenticated(route)?, DOCUMENT_STATES_LIMIT),
+            None => (self.authenticated(route)?, DEFAULT_JSON_LIMIT),
+        };
+        if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
+            request = request.query(&swagger::read::query(&input).ok_or(Error::Swagger)?)?
+        }
+        let mut data: Value = request.json(limit)?;
+        catalog
+            .filter_response(&op.spec["responses"]["200"]["schema"], &mut data, for_model)
+            .ok_or(Error::InvalidResponse)?;
+        if let Some(id) = id {
+            if data["Id"] != id {
+                return Err(Error::InvalidResponse);
+            }
+            if data["DokumentaVersija"]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+                && let Ok(version) = self.listed_document_version(id)
+            {
+                data["DokumentaVersija"] = json!(version)
+            }
+        }
+        page(key, &input, data)
+    }
+}
+
+pub(super) fn schema(key: &str, op: &Value) -> Result<Value, Error> {
     let mut schema = swagger::read::parameters(key, op).ok_or(Error::Swagger)?;
     let props = &mut schema["properties"];
     if key == POSITIONS {
@@ -116,58 +166,6 @@ fn prepare(key: &str, schema: &Value, input: &mut Value) -> Result<(), Error> {
     Ok(())
 }
 
-impl Eds {
-    pub fn read(&self, key: &str, mut input: Value) -> Result<Value, Error> {
-        let kind = Route::parse(key);
-        if !kind.is_read() {
-            return Err(Error::InvalidInput("Not an approved read operation"));
-        }
-        let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
-        let catalog = self.catalog()?;
-        let Some((op, Some(schema))) = catalog.lookup(key) else {
-            return Err(Error::Swagger);
-        };
-        prepare(key, schema, &mut input)?;
-        if let Route::Content(code) = kind {
-            // The cached schema already verifies the form model and positive path ID.
-            let id = document_id(&input)?;
-            return self.authenticated(&format!("doc/{code}/{id}"))?.content();
-        }
-
-        let id = (key == routes::DETAILS)
-            .then(|| document_id(&input))
-            .transpose()?;
-        let (mut request, limit) = match id {
-            Some(id) => {
-                input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
-                (self.document_request(id)?, DEFAULT_JSON_LIMIT)
-            }
-            None if route == DOCUMENT_STATES => (self.authenticated(route)?, DOCUMENT_STATES_LIMIT),
-            None => (self.authenticated(route)?, DEFAULT_JSON_LIMIT),
-        };
-        if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
-            request = request.query(&swagger::read::query(&input).ok_or(Error::Swagger)?)?
-        }
-        let mut data: Value = request.json(limit)?;
-        catalog
-            .filter_response(&op["responses"]["200"]["schema"], &mut data, fields)
-            .ok_or(Error::InvalidResponse)?;
-        if let Some(id) = id {
-            if data["Id"] != id {
-                return Err(Error::InvalidResponse);
-            }
-            if data["DokumentaVersija"]
-                .as_str()
-                .is_none_or(|s| s.trim().is_empty())
-                && let Ok(version) = self.listed_document_version(id)
-            {
-                data["DokumentaVersija"] = json!(version)
-            }
-        }
-        page(key, &input, data)
-    }
-}
-
 fn document_id(input: &Value) -> Result<i32, Error> {
     i32::deserialize(&input["id"]).map_err(|_| Error::InvalidInput("Expected positive id"))
 }
@@ -177,136 +175,40 @@ fn page(key: &str, input: &Value, mut data: Value) -> Result<Value, Error> {
     if data.is_array() {
         data = Value::from_iter([("data", data)]);
     }
-    if let Some(limit) = input[LIMIT].as_u64() {
-        let offset = input[OFFSET].as_u64().ok_or(Error::Swagger)?;
-        let field = match key {
-            PAYMENTS => "Transakcijas",
-            TAXI => "Parvadajumi",
-            _ => "data",
-        };
-        let rows = data[field].as_array_mut().ok_or(Error::InvalidResponse)?;
-        let next = if key == POSITIONS {
-            let q = input["query"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_lowercase();
-            if !q.is_empty() {
-                rows.retain(|r| {
-                    ["Key", "Value"].iter().any(|k| {
-                        r[*k]
-                            .as_str()
-                            .is_some_and(|s| s.to_lowercase().contains(&q))
-                    })
-                });
-            }
-            let total = rows.len() as u64;
-            rows.drain(..(offset as usize).min(rows.len()));
-            rows.truncate(limit as usize);
-            data["total"] = json!(total);
-            offset + limit < total
-        } else {
-            if rows.len() > limit as usize {
-                return Err(Error::InvalidResponse);
-            }
-            rows.len() == limit as usize
-        };
-        data["next_offset"] = json!(next.then_some(offset + limit));
-    }
-    Ok(data)
-}
-
-// Reviewed required and optional output keys. An upstream schema change cannot
-// silently expose personal codes, even in nested tax-book rows.
-fn fields(model: &str) -> Option<(&'static str, &'static str)> {
-    const DOC: (&str, &str) = (
-        "Id DokumentaVeids Izveidots StatussId Statuss IrBridinajumi",
-        "Iesniegts DokumentaVersija PeriodsNo PeriodsLidz Papildinformacija VarIesniegt VarDzest IrSanemtasAtbildes Arhivets",
-    );
-    Some(match model {
-        "Documents.DokumentuSarakstaIeraksts" => DOC,
-        "Documents.Dokuments" => (
-            DOC.0,
-            "Iesniegts DokumentaVersija PeriodsNo PeriodsLidz Papildinformacija VarIesniegt VarDzest IrSanemtasAtbildes Arhivets ParbaudesRezultats SanemtasAtbildes",
-        ),
-        "Global.MessageModel" => ("", "Kluda Bridinajums Informacija Apstiprinajums"),
-        "DocumentsList.ReceivedAnswer" => ("", "Tips Datums Teksts"),
-        "KeyValuePair_Int32_String" | "KeyValuePair_String_String" => ("Key Value", ""),
-        "Departments.Department" => (
-            "Nosaukums RegNr Veids",
-            "Datums VeidsTeksts Adrese AdresesSaistiba AdresesSaistibaTeksts",
-        ),
-        "Officials.Official" => (
-            "VardsUzvards AmataKods AmataNosaukums DatumsNo",
-            "DatumsLidz Ierednis Aizvieto",
-        ),
-        "Reports.Dependents.Result" => ("Apgadajamie", ""),
-        "Reports.Dependents.Apgadajamais" => ("", "Vards Uzvards DatumsNo DatumsLidz"),
-        "Reports.EmployeesWorkPeriods.Result" => (
-            "Darbinieki",
-            "PieprasijumaIzpildesLaiks StavoklisUz RegistracijasNumurs Nosaukums",
-        ),
-        "Reports.EmployeesWorkPeriods.EmployeeResult" => ("", "Darbinieks PeriodsNo PeriodsLidz"),
-        "Reports.CertificatesOfResidency.Result" => ("RezidentaApliecibas", ""),
-        "Reports.CertificatesOfResidency.RezidentaAplieciba" => (
-            "",
-            "Nosaukums IenakumuVeids RezidencesValsts DatumsNo DatumsLidz",
-        ),
-        "Reports.Taxbooks.Result" => ("Gramatinas", ""),
-        "Reports.Taxbooks.Gramatina" => (
-            "VardsUzvards Numurs IzdosanasDatums DatumsNo IzmainuDatums",
-            "DatumsLidz Apgadajamie Pensijas PapilduAtvieglojumi IinLikmes PrognozetaisMinimums",
-        ),
-        "Reports.Taxbooks.Apgadajamais"
-        | "Reports.Taxbooks.Pensija"
-        | "Reports.Taxbooks.PapilduAtvieglojums"
-        | "Reports.Taxbooks.IinLikme"
-        | "Reports.Taxbooks.PrognozetaisMinimums" => (
-            "Veids DatumsNo IerakstaDatums",
-            "DatumsLidz VardsUzvards Summa",
-        ),
-        "Reports.BudgetPaymentStatus.Result" => (
-            "ParadsParmaksa",
-            "NakotnesMaksajumi Nodokli NodokliKopa Saistibas SummaNeattiecinata",
-        ),
-        "Reports.BudgetPaymentStatus.Nodoklis" => (
-            "",
-            "Veids ParadsParmaksa Pamatsumma NokavejumaNauda SodaNauda SummaNeattiecinata",
-        ),
-        "Reports.BudgetPaymentStatus.Saistiba" => (
-            "",
-            "Veids Dokuments PeriodsNo PeriodsLidz AprekinataSumma ParadsParmaksa RaditMuitasPazinojumu",
-        ),
-        "Reports.PaymentTransactions.Result" => ("Transakcijas", ""),
-        "Reports.PaymentTransactions.Transakcija" => (
-            "Datums Summa",
-            "SaistibasDokumentaNr Aprekins AprekinaPamatojums SaistibasVeids IenemumuVeids BudzetaKlasifikacijasKods SummasVeids MaksajumaUzdevumaNr SaistitaDokumentaNr Info PeriodsNo PeriodsLidz",
-        ),
-        "Reports.TaxiCarriages.Result" => ("Parvadajumi", ""),
-        "Reports.TaxiCarriages.Parvadajums" => (
-            "",
-            "ParvadatajaRegNr TransportlidzeklaNr SakumaLaiks BeiguLaiks Attalums BrauksanasMaksa NorekinuVeids NorekinuVeidsTeksts SasijasNumurs AbsolutaSummatoraStavoklis Komisija Izveidots",
-        ),
-        _ => return None,
-    })
-}
-
-impl Eds {
-    // The status command checks the authenticated endpoint without fetching Swagger.
-    pub fn document_state_count(&self) -> Result<usize, Error> {
-        #[derive(Deserialize)]
-        struct DocumentState {
-            #[serde(alias = "Key", alias = "key")]
-            _id: i32,
-            #[serde(alias = "Value", alias = "value")]
-            _name: String,
+    let Some(limit) = input[LIMIT].as_u64() else {
+        return Ok(data);
+    };
+    let offset = input[OFFSET].as_u64().ok_or(Error::Swagger)?;
+    let field = match key {
+        PAYMENTS => "Transakcijas",
+        TAXI => "Parvadajumi",
+        _ => "data",
+    };
+    let rows = data[field].as_array_mut().ok_or(Error::InvalidResponse)?;
+    let next = if key == POSITIONS {
+        let query = input["query"].as_str().unwrap_or_default().trim();
+        if !query.is_empty() {
+            let q = query.to_lowercase();
+            rows.retain(|r| {
+                ["Key", "Value"]
+                    .into_iter()
+                    .filter_map(|k| r[k].as_str())
+                    .any(|s| s.to_lowercase().contains(&q))
+            });
         }
-
-        let states: Vec<DocumentState> = self
-            .authenticated(DOCUMENT_STATES)?
-            .json(DOCUMENT_STATES_LIMIT)?;
-        Ok(states.len())
-    }
+        let total = rows.len() as u64;
+        rows.drain(..(offset as usize).min(rows.len()));
+        rows.truncate(limit as usize);
+        data["total"] = json!(total);
+        offset + limit < total
+    } else {
+        if rows.len() > limit as usize {
+            return Err(Error::InvalidResponse);
+        }
+        rows.len() == limit as usize
+    };
+    data["next_offset"] = json!(next.then_some(offset + limit));
+    Ok(data)
 }
 
 #[cfg(test)]

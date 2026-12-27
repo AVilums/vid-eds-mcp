@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    eds::{Attachment, Eds, Error, Route, routes},
+    eds::{Attachment, Eds, Error},
     mcp::{self, Access, Registry, Tool},
 };
 use schemars::JsonSchema;
@@ -9,12 +9,6 @@ use serde_json::{Value, json};
 
 pub fn registry(settings: Settings) -> Registry<Eds> {
     Registry::new(Eds::new(settings), TOOLS)
-}
-
-fn serialize_result(output: impl serde::Serialize) -> Result<Value, Error> {
-    serde_json::to_value(output)
-        .map(mcp::json_result)
-        .map_err(|_| Error::InvalidResponse)
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -54,14 +48,37 @@ struct Confirm {
     confirm: bool,
 }
 
-// One immutable schema per declaration, independent of server settings.
-macro_rules! tool_schema {
-    ($ty:ty) => {{
-        static SCHEMA: std::sync::LazyLock<Value> =
-            std::sync::LazyLock::new(|| json!(schemars::schema_for!($ty)));
-        &*SCHEMA
-    }};
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GetDocument {
+    /// Document ID returned by GET /api/doc.
+    #[schemars(range(min = 1))]
+    id: i32,
 }
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GetAttachment {
+    /// EDS document ID.
+    #[schemars(range(min = 1))]
+    id: i32,
+    /// ID returned by local/attachments for this document.
+    attachment_id: String,
+}
+
+// A type used by multiple tools shares one immutable schema.
+macro_rules! schemas {
+    ($($ty:ty),+) => {$(
+        impl $ty {
+            fn schema() -> &'static Value {
+                static SCHEMA: std::sync::LazyLock<Value> =
+                    std::sync::LazyLock::new(|| json!(schemars::schema_for!($ty)));
+                &SCHEMA
+            }
+        }
+    )+};
+}
+schemas!(List, Operation, Call, Confirm, GetDocument, GetAttachment);
 
 macro_rules! operation {
     ($access:expr,$name:ident,$ty:ty,$desc:literal) => {
@@ -69,7 +86,7 @@ macro_rules! operation {
             access: $access,
             name: stringify!($name),
             description: $desc,
-            schema: || tool_schema!($ty),
+            schema: <$ty>::schema,
             run: |eds, args| {
                 let input = <$ty>::deserialize(args)
                     .map_err(|_| "Arguments do not match the tool schema")?;
@@ -112,24 +129,59 @@ const TOOLS: &[Tool<Eds>] = &[
     ),
 ];
 
-const LOCAL: &[(&str, &str)] = &[
-    (
-        "local/content",
-        "Dokumenta saturs. Read document content by id with automatic version lookup and no file bytes.",
-    ),
-    (
-        "local/attachments",
-        "Dokumenta pielikumi. List attachments for a document id without file bytes.",
-    ),
-    (
-        "local/attachment",
-        "Lejupielādēt pielikumu. Retrieve a file as an embedded resource by id and attachment_id from local/attachments.",
-    ),
+struct LocalRead {
+    key: &'static str,
+    summary: &'static str,
+    schema: fn() -> &'static Value,
+    run: fn(&Eds, &Value) -> Result<Value, Error>,
+}
+
+const LOCAL: &[LocalRead] = &[
+    LocalRead {
+        key: "local/content",
+        summary: "Dokumenta saturs. Read document content by id with automatic version lookup and no file bytes.",
+        schema: GetDocument::schema,
+        run: |eds, input| {
+            eds.get_document_content(GetDocument::id(input)?)
+                .map(mcp::json_result)
+        },
+    },
+    LocalRead {
+        key: "local/attachments",
+        summary: "Dokumenta pielikumi. List attachments for a document id without file bytes.",
+        schema: GetDocument::schema,
+        run: |eds, input| {
+            let files = eds.list_document_attachments(GetDocument::id(input)?)?;
+            Ok(mcp::json_result(json!(files)))
+        },
+    },
+    LocalRead {
+        key: "local/attachment",
+        summary: "Lejupielādēt pielikumu. Retrieve a file as an embedded resource by id and attachment_id from local/attachments.",
+        schema: GetAttachment::schema,
+        run: |eds, input| {
+            let arg = GetAttachment::deserialize(input).map_err(|_| {
+                Error::InvalidInput("Expected id and attachment_id from local/attachments")
+            })?;
+            resource_result(eds.get_document_attachment(arg.id, &arg.attachment_id)?)
+        },
+    },
 ];
 
-fn matches_query(query: &str, key: &str, summary: &str, op: &Value) -> bool {
-    let fields =
-        [key, summary, op["operationId"].as_str().unwrap_or_default()].map(str::to_lowercase);
+impl GetDocument {
+    fn id(input: &Value) -> Result<i32, Error> {
+        Self::deserialize(input).map(|arg| arg.id).map_err(|_| {
+            Error::InvalidInput("Expected only a positive integer id from GET /api/doc")
+        })
+    }
+}
+
+fn local_read(key: &str) -> Option<&'static LocalRead> {
+    LOCAL.iter().find(|read| read.key == key)
+}
+
+fn matches_query(query: &str, key: &str, summary: &str, operation_id: &str) -> bool {
+    let fields = [key, summary, operation_id].map(str::to_lowercase);
     query
         .split_whitespace()
         .all(|term| fields.iter().any(|field| field.contains(term)))
@@ -146,34 +198,26 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     let mut total = 0;
     let remote = catalog.operations.iter().map(|(key, op)| {
         let summary = op.spec["summary"].as_str().unwrap_or_default();
-        (key.as_str(), summary, &op.spec)
+        (key.as_str(), summary, Some(op))
     });
-    let local = LOCAL
-        .iter()
-        .map(|&(key, summary)| (key, summary, &Value::Null));
+    let local = LOCAL.iter().map(|read| (read.key, read.summary, None));
     for (key, summary, op) in remote.chain(local) {
-        if !query.is_empty() && !matches_query(&query, key, summary, op) {
-            continue;
+        if !query.is_empty() {
+            let id = op
+                .and_then(|op| op.spec["operationId"].as_str())
+                .unwrap_or_default();
+            if !matches_query(&query, key, summary, id) {
+                continue;
+            }
         }
         total += 1;
         if total <= args.offset || items.len() == limit {
             continue;
         }
-        let route = if op.is_null() {
-            Route::Read
-        } else {
-            Route::parse(key)
-        };
-        let (kind, enabled) = route.access(eds, || match route {
-            Route::Content(code) => routes::content_contract(code, op, &catalog),
-            _ => catalog.input_schema(key).is_ok(),
+        items.push(match op {
+            Some(op) => catalog.summary(eds, key, op),
+            None => json!({"operation":key,"access":"read","enabled":true,"summary":summary}),
         });
-        items.push(json!({
-            "operation": key,
-            "access": kind,
-            "enabled": enabled,
-            "summary": summary
-        }));
     }
     let end = args.offset + items.len();
 
@@ -184,90 +228,28 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
 
 fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
     let key = &args.operation;
-    if let Some((_, description)) = LOCAL.iter().find(|(name, _)| name == key) {
-        let schema = if key == "local/attachment" {
-            tool_schema!(GetAttachment)
-        } else {
-            tool_schema!(GetDocument)
-        };
+    if let Some(read) = local_read(key) {
         return Ok(mcp::json_result(json!({
             "operation":key, "access":"read", "enabled":true,
-            "description":description, "input_schema":schema
+            "description":read.summary, "input_schema":(read.schema)()
         })));
     }
-    let catalog = eds.catalog()?;
-    let (op, schema) = catalog
-        .lookup(key)
-        .ok_or(Error::InvalidInput("Unknown operation"))?;
-    let route = Route::parse(key);
-    let (kind, enabled) = route.access(eds, || schema.is_some());
-    let mut result = json!({
-        "operation": key, "access": kind, "enabled": enabled,
-        "summary": op["summary"], "responses": op["responses"]
-    });
-    if route != Route::Unsupported {
-        let schema = schema.ok_or(Error::Swagger)?;
-        routes::draft_warnings(schema, &mut result);
-        result["input_schema"] = schema.clone();
-    }
-    Ok(mcp::json_result(result))
+    eds.catalog()?.describe(eds, key).map(mcp::json_result)
 }
 
 fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {
     if !args.input.is_object() {
         return Err(Error::InvalidInput("Expected an input object"));
     }
-    match args.operation.as_str() {
-        "local/attachment" => {
-            let input = GetAttachment::deserialize(&args.input).map_err(|_| {
-                Error::InvalidInput("Expected id and attachment_id from local/attachments")
-            })?;
-            resource_result(eds.get_document_attachment(input.id, &input.attachment_id)?)
-        }
-        key @ ("local/content" | "local/attachments") => {
-            let arg = GetDocument::deserialize(&args.input).map_err(|_| {
-                Error::InvalidInput("Expected only a positive integer id from GET /api/doc")
-            })?;
-            if key == "local/content" {
-                eds.get_document_content(arg.id).map(mcp::json_result)
-            } else {
-                serialize_result(eds.list_document_attachments(arg.id)?)
-            }
-        }
-        key => eds.read(key, args.input).map(mcp::json_result),
+    match local_read(&args.operation) {
+        Some(read) => (read.run)(eds, &args.input),
+        None => eds.read(&args.operation, args.input).map(mcp::json_result),
     }
-}
-
-fn preview_action(eds: &Eds, args: Call) -> Result<Value, Error> {
-    eds.preview_action(&args.operation, &args.input)
-        .map(mcp::json_result)
-}
-fn execute_action(eds: &Eds, args: Confirm) -> Result<Value, Error> {
-    eds.execute_action(&args.operation, &args.input, &args.preview_id, args.confirm)
-        .map(mcp::json_result)
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct GetDocument {
-    /// Document ID returned by GET /api/doc.
-    #[schemars(range(min = 1))]
-    id: i32,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct GetAttachment {
-    /// EDS document ID.
-    #[schemars(range(min = 1))]
-    id: i32,
-    /// ID returned by local/attachments for this document.
-    attachment_id: String,
 }
 
 fn resource_result(mut file: Attachment) -> Result<Value, Error> {
     let blob = file.blob.take().ok_or(Error::InvalidResponse)?;
-    let mut result = serialize_result(&file)?;
+    let mut result = mcp::json_result(json!(file));
     let mut block = json!({"type": "resource", "resource": {
         "uri": format!("eds:///attachments/{}", file.attachment_id),
         "mimeType": "application/octet-stream"
@@ -278,6 +260,16 @@ fn resource_result(mut file: Attachment) -> Result<Value, Error> {
         .ok_or(Error::InvalidResponse)?
         .push(block);
     Ok(result)
+}
+
+fn preview_action(eds: &Eds, args: Call) -> Result<Value, Error> {
+    eds.preview_action(&args.operation, &args.input)
+        .map(mcp::json_result)
+}
+
+fn execute_action(eds: &Eds, args: Confirm) -> Result<Value, Error> {
+    eds.execute_action(&args.operation, &args.input, &args.preview_id, args.confirm)
+        .map(mcp::json_result)
 }
 
 #[cfg(test)]

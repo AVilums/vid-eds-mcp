@@ -671,11 +671,12 @@ fn cached_schemas_do_not_grant_action_access() {
             })
         };
         let op = &catalog.operations[VALIDATE];
-        assert_eq!(
-            crate::eds::Route::parse(VALIDATE)
-                .access(&eds, || catalog.input_schema(VALIDATE).is_ok()),
-            ("action", enabled)
-        );
+        let listed = catalog.summary(&eds, VALIDATE, op);
+        assert_eq!(listed["access"], "action");
+        assert_eq!(listed["enabled"], enabled);
+        let details = catalog.describe(&eds, VALIDATE).unwrap();
+        assert_eq!(details["enabled"], listed["enabled"]);
+        assert_eq!(details["access"], listed["access"]);
         assert!(op.input_schema.get().unwrap().is_some());
         let preview = eds.preview_action(VALIDATE, &json!({"id":42})).unwrap();
         assert_eq!(preview["preview_id"].is_string(), enabled);

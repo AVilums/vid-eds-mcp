@@ -36,14 +36,11 @@ impl Eds {
             .authenticated("doc")?
             .query(&[("id", id), ("atgrieztIerakstus", 1)])?
             .json(DEFAULT_JSON_LIMIT)?;
-        let document =
-            documents
-                .into_iter()
-                .find(|doc| doc.id == id)
-                .ok_or(Error::InvalidInput(
-                    "No accessible EDS document with this ID",
-                ))?;
-        document
+        let missing = Error::InvalidInput("No accessible EDS document with this ID");
+        documents
+            .into_iter()
+            .find(|doc| doc.id == id)
+            .ok_or(missing)?
             .version
             .filter(|v| !v.trim().is_empty())
             .ok_or(Error::InvalidResponse)
@@ -70,7 +67,7 @@ impl Eds {
         let catalog = self.catalog()?;
         let key = format!("GET /api/doc/{code}/{{id}}");
         let op = catalog.operations.get(&key).ok_or(Error::Swagger)?;
-        if !routes::content_contract(code, &op.spec, &catalog) {
+        if !catalog.content_contract(&op.spec, code) {
             return Err(Error::Swagger);
         }
         self.authenticated(&format!("doc/{code}/{id}"))

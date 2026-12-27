@@ -1,38 +1,22 @@
+//! Preview and execute explicitly approved VID actions.
 use super::{
     Eds, Error, Route,
     documents::content_route,
-    routes::{self, DELETE, DETAILS, VALIDATE},
+    previews::{PREVIEW_TTL, binding},
+    routes::{DELETE, DETAILS, VALIDATE},
 };
-use crate::http::{Method, Reply};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use ring::{
-    digest::{self, Digest, SHA256},
-    rand::{SecureRandom, SystemRandom},
+use crate::{
+    http::{Method, Reply},
+    swagger::Catalog,
 };
+use ring::digest::{self, Digest, SHA256};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    collections::VecDeque,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
 
 impl Eds {
     pub fn actions_enabled(&self) -> bool {
         let settings = &self.settings;
         settings.validation_enabled || settings.drafts_enabled || settings.deletion_enabled
-    }
-
-    fn checked_document_id(&self, key: &str, data: &Value) -> Result<i32, Error> {
-        let id = i32::deserialize(&data["id"])
-            .ok()
-            .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
-            .ok_or(Error::InvalidInput("Expected only a positive document id"))?;
-        if Route::parse(key).action_enabled(self) {
-            let catalog = self.catalog()?;
-            crate::swagger::validate(catalog.input_schema(key)?, data).map_err(Error::Schema)?;
-        }
-        Ok(id)
     }
 
     pub fn preview_action(&self, operation: &str, data: &Value) -> Result<Value, Error> {
@@ -52,10 +36,10 @@ impl Eds {
             Route::Draft(_) => {
                 let catalog = self.catalog()?;
                 let schema = catalog.check_draft(operation, data)?;
-                routes::draft_warnings(schema, &mut result);
+                draft_warnings(schema, &mut result);
             }
             Route::Validate | Route::Delete => {
-                let id = self.checked_document_id(operation, data)?;
+                let id = self.checked_document_id(enabled.then_some(operation), data)?;
                 if enabled && route == Route::Delete {
                     let (details, hash) = self.review_deletion(id)?;
                     result["summary"] = details;
@@ -98,83 +82,30 @@ impl Eds {
                 let id = draft_result(request.action(Method::Post(&body)))?;
                 Ok(json!({"operation":operation,"id":id}))
             }
-            Route::Validate => self.validate_document(self.checked_document_id(VALIDATE, data)?),
-            Route::Delete => self.delete_document(self.checked_document_id(DELETE, data)?, state),
+            Route::Validate | Route::Delete => {
+                let id = self.checked_document_id(Some(operation), data)?;
+                if route == Route::Delete {
+                    self.delete_document(id, state)
+                } else {
+                    self.validate_document(id)
+                }
+            }
             _ => Err(Error::InvalidInput("Unsupported action")),
         }
     }
-}
 
-fn binding(operation: &str, body: &str) -> Digest {
-    let mut hash = digest::Context::new(&SHA256);
-    hash.update(operation.as_bytes());
-    hash.update(b"\n");
-    hash.update(body.as_bytes());
-    hash.finish()
-}
-
-const PREVIEW_TTL: Duration = Duration::from_secs(600);
-const PREVIEW_CAPACITY: usize = 64;
-
-// Retain no declaration data. A confirmation can be consumed only once,
-// even when two HTTP clients race or the first request times out.
-#[derive(Default)]
-pub(super) struct Previews(Mutex<VecDeque<Review>>);
-
-struct Review {
-    id: String,
-    created: Instant,
-    hash: Digest,
-    state: Option<Digest>,
-}
-
-impl Previews {
-    fn issue(&self, hash: Digest, state: Option<Digest>) -> Result<String, Error> {
-        let mut bytes = [0; 16];
-        SystemRandom::new()
-            .fill(&mut bytes)
-            .map_err(|_| Error::Request)?;
-        let id = URL_SAFE_NO_PAD.encode(bytes);
-        let mut reviews = self.0.lock().map_err(|_| Error::Request)?;
-        if reviews.len() == PREVIEW_CAPACITY {
-            reviews.pop_front();
+    fn checked_document_id(&self, schema_key: Option<&str>, data: &Value) -> Result<i32, Error> {
+        let id = i32::deserialize(&data["id"])
+            .ok()
+            .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
+            .ok_or(Error::InvalidInput("Expected only a positive document id"))?;
+        if let Some(key) = schema_key {
+            let catalog = self.catalog()?;
+            crate::swagger::validate(catalog.input_schema(key)?, data).map_err(Error::Schema)?;
         }
-        reviews.push_back(Review {
-            id: id.clone(),
-            created: Instant::now(),
-            hash,
-            state,
-        });
         Ok(id)
     }
 
-    fn consume(&self, id: &str, hash: Digest) -> Result<Option<Digest>, Error> {
-        let mut reviews = self.0.lock().map_err(|_| Error::Request)?;
-        let index = reviews
-            .iter()
-            .position(|r| {
-                r.id == id && r.hash.as_ref() == hash.as_ref() && r.created.elapsed() < PREVIEW_TTL
-            })
-            .ok_or(Error::InvalidInput(
-                "Preview expired, used or changed. Review a new preview before confirming",
-            ))?;
-        Ok(reviews.remove(index).and_then(|review| review.state))
-    }
-}
-
-fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
-    match result {
-        Ok(reply) if reply.status == 201 => serde_json::from_slice::<i32>(&reply.body)
-            .ok()
-            .filter(|id| *id > 0)
-            .ok_or(Error::DraftUnknown),
-        Err(Error::Status(409)) => Err(Error::DraftConflict),
-        Err(e @ (Error::Status(400 | 401 | 403) | Error::RateLimited(_))) => Err(e),
-        _ => Err(Error::DraftUnknown),
-    }
-}
-
-impl Eds {
     fn validate_document(&self, id: i32) -> Result<Value, Error> {
         if !self.settings.validation_enabled {
             return Err(Error::InvalidInput("Document validation is disabled"));
@@ -238,12 +169,41 @@ impl Eds {
     }
 }
 
+impl Catalog {
+    fn check_draft(&self, key: &str, data: &Value) -> Result<&Value, Error> {
+        let schema = self.input_schema(key)?;
+        if data.as_object().is_none_or(|m| m.is_empty()) {
+            return Err(Error::InvalidInput("Expected a nonempty declaration"));
+        }
+        crate::swagger::validate(schema, data).map_err(Error::Schema)?;
+        Ok(schema)
+    }
+}
+
+pub(super) fn draft_warnings(schema: &Value, result: &mut Value) {
+    if let Some(fields) = schema.get("x-unresolved-required") {
+        result["unresolved_required"] = fields.clone();
+        result["warning"] = json!(
+            "Swagger omits definitions for required fields. Review unresolved_required before confirming. VID may reject this draft."
+        );
+    }
+}
+
+fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
+    match result {
+        Ok(reply) if reply.status == 201 => serde_json::from_slice::<i32>(&reply.body)
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or(Error::DraftUnknown),
+        Err(Error::Status(409)) => Err(Error::DraftConflict),
+        Err(e @ (Error::Status(400 | 401 | 403) | Error::RateLimited(_))) => Err(e),
+        _ => Err(Error::DraftUnknown),
+    }
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/documents/drafts.rs"]
 mod draft_tests;
-#[cfg(test)]
-#[path = "../../tests/unit/previews.rs"]
-mod preview_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/documents/validation.rs"]
 mod validation_tests;
