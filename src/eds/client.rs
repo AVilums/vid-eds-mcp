@@ -4,7 +4,7 @@ use crate::{
     swagger::Catalog,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{io, sync::Arc};
+use std::io;
 
 pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
 
@@ -28,23 +28,19 @@ impl Eds {
         Ok(states.len())
     }
 
-    pub fn catalog(&self) -> Result<Arc<Catalog>, Error> {
-        let mut cache = self.catalog.lock().map_err(|_| Error::Swagger)?;
-        if let Some(catalog) = cache.as_ref() {
-            return Ok(Arc::clone(catalog));
-        }
-        let reply = self
-            .http
-            .send("/api/help/docs/default", None, Method::Get, 4 * 1024 * 1024)
-            .map_err(|e| transport_error(e.kind(), Error::Swagger))?;
-        match reply.status {
-            200 => {}
-            429 => return Err(Error::RateLimited(reply.retry_after_secs)),
-            _ => return Err(Error::Swagger),
-        }
-        let catalog = Arc::new(Catalog::parse(&reply.body).ok_or(Error::Swagger)?);
-        *cache = Some(Arc::clone(&catalog));
-        Ok(catalog)
+    pub fn catalog(&self) -> Result<&Catalog, Error> {
+        // Share one successful discovery. A failed download leaves the cell empty.
+        self.catalog.get_or_try_init(|| {
+            let reply = self
+                .http
+                .send("/api/help/docs/default", None, Method::Get, 4 * 1024 * 1024)
+                .map_err(|e| transport_error(e.kind(), Error::Swagger))?;
+            match reply.status {
+                200 => Catalog::parse(&reply.body).ok_or(Error::Swagger),
+                429 => Err(Error::RateLimited(reply.retry_after_secs)),
+                _ => Err(Error::Swagger),
+            }
+        })
     }
 
     pub(super) fn authenticated(&self, path: &str) -> Result<EdsRequest<'_>, Error> {

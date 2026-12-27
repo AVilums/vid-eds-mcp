@@ -5,7 +5,6 @@ use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    sync::Mutex,
     time::Duration,
 };
 
@@ -116,9 +115,9 @@ fn confirmed_draft_round_trip() {
         ..Eds::new(Settings::default())
     };
     let cached = || {
-        let cache = eds.catalog.lock().unwrap();
-        cache
-            .iter()
+        eds.catalog
+            .get()
+            .into_iter()
             .flat_map(|catalog| catalog.operations.values())
             .filter(|op| op.input_schema.get().is_some())
             .count()
@@ -154,9 +153,8 @@ fn unresolved_fields_warn_but_still_require_a_matching_preview() {
         drafts_enabled: true,
         ..Settings::default()
     });
-    *eds.catalog.lock().unwrap() = Some(Arc::new(
-        Catalog::parse(spec.to_string().as_bytes()).unwrap(),
-    ));
+    eds.catalog
+        .get_or_init(|| Catalog::parse(spec.to_string().as_bytes()).unwrap());
     let op = "POST /api/doc/futurev9";
     let input = json!({"Gads":2026});
     let preview = eds.preview_action(op, &input).unwrap();
@@ -203,7 +201,7 @@ fn discovery_retries_after_invalid_json_and_shares_success() {
     std::thread::scope(|scope| {
         let first = scope.spawn(|| eds.catalog().unwrap());
         let second = scope.spawn(|| eds.catalog().unwrap());
-        assert!(Arc::ptr_eq(&first.join().unwrap(), &second.join().unwrap()));
+        assert!(std::ptr::eq(first.join().unwrap(), second.join().unwrap()));
     });
     server.join().unwrap();
 }
@@ -326,9 +324,7 @@ fn deletion(scenario: &str) -> Result<Value, Error> {
     });
     let eds = Eds {
         http,
-        catalog: Mutex::new(Some(Arc::new(
-            Catalog::parse(spec.to_string().as_bytes()).unwrap(),
-        ))),
+        catalog: Catalog::parse(spec.to_string().as_bytes()).unwrap().into(),
         ..Eds::new(Settings {
             key: Some("dummy".into()),
             deletion_enabled: true,
@@ -526,28 +522,29 @@ fn document_content_limits_apply_after_removing_embedded_files() {
 
 #[test]
 fn validation_requires_a_matching_contract_and_single_use_preview() {
-    let eds = Eds::new(Settings {
-        validation_enabled: true,
-        ..Settings::default()
-    });
     let args = json!({"id":42});
-    let set_contract = |responses: Value| {
+    let with_contract = |responses: Value| {
         let (_, mut spec) = document_fixture();
         spec["paths"]["/api/doc/{id}/validate"]["get"]["responses"] = responses.clone();
         let mut catalog = Catalog::parse(spec.to_string().as_bytes()).unwrap();
         if responses.is_null() {
             catalog.operations.remove(VALIDATE);
         }
-        *eds.catalog.lock().unwrap() = Some(Arc::new(catalog));
+        Eds {
+            catalog: catalog.into(),
+            ..Eds::new(Settings {
+                validation_enabled: true,
+                ..Default::default()
+            })
+        }
     };
     for invalid in [Value::Null, json!({"200":{}})] {
-        set_contract(invalid);
         assert!(matches!(
-            eds.preview_action(VALIDATE, &args),
+            with_contract(invalid).preview_action(VALIDATE, &args),
             Err(Error::Swagger)
         ));
     }
-    set_contract(json!({"202":{}}));
+    let eds = with_contract(json!({"202":{}}));
     let preview = eds.preview_action(VALIDATE, &args).unwrap();
     let token = preview["preview_id"].as_str().unwrap();
     for (id, confirm, expected) in [
@@ -666,15 +663,13 @@ fn direct_and_local_reads_reject_mismatched_form_models_before_downloading() {
 #[test]
 fn cached_schemas_do_not_grant_action_access() {
     let (_, spec) = document_fixture();
-    let catalog = Arc::new(Catalog::parse(spec.to_string().as_bytes()).unwrap());
+    let mut eds = Eds {
+        catalog: Catalog::parse(spec.to_string().as_bytes()).unwrap().into(),
+        ..Eds::new(Settings::default())
+    };
     for enabled in [true, false, true] {
-        let eds = Eds {
-            catalog: Mutex::new(Some(catalog.clone())),
-            ..Eds::new(Settings {
-                validation_enabled: enabled,
-                ..Default::default()
-            })
-        };
+        eds.settings.validation_enabled = enabled;
+        let catalog = eds.catalog().unwrap();
         let op = &catalog.operations[VALIDATE];
         let listed = catalog
             .describe(&eds, VALIDATE, crate::eds::View::Summary)

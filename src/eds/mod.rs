@@ -13,10 +13,10 @@ pub use catalog::View;
 pub use routes::Route;
 
 use crate::{config::Settings, http::Client, swagger::Catalog};
-use std::sync::{Arc, Mutex};
+use once_cell::sync::OnceCell;
 
 pub struct Eds {
-    catalog: Mutex<Option<Arc<Catalog>>>,
+    catalog: OnceCell<Catalog>,
     previews: previews::Previews,
     http: Client,
     settings: Settings,
@@ -25,7 +25,7 @@ pub struct Eds {
 impl Eds {
     pub fn new(settings: Settings) -> Self {
         Self {
-            catalog: Mutex::default(),
+            catalog: OnceCell::new(),
             previews: previews::Previews::default(),
             http: Client::new(),
             settings,

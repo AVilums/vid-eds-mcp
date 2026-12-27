@@ -4,13 +4,13 @@ use super::*;
 #[ignore = "uses the local, untracked VID Swagger snapshot"]
 fn audit_snapshot() {
     let spec = std::fs::read(".local/swagger.json").unwrap();
-    let catalog = Arc::new(Catalog::parse(&spec).unwrap());
     let eds = Eds::new(Settings {
         drafts_enabled: true,
         validation_enabled: true,
         deletion_enabled: true,
         ..Settings::default()
     });
+    let catalog = eds.catalog.get_or_init(|| Catalog::parse(&spec).unwrap());
     let missing: Vec<_> = catalog
         .operations
         .keys()
@@ -34,7 +34,6 @@ fn audit_snapshot() {
         let schema = catalog.input_schema(key).unwrap();
         crate::swagger::validate(schema, &json!({"id":42})).unwrap();
     }
-    *eds.catalog.lock().unwrap() = Some(catalog.clone());
     let mut total = 0;
     let mut warnings = 0;
     for op in catalog

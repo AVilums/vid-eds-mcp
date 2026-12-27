@@ -443,6 +443,7 @@ dependencies = [
  "chrono",
  "dotenvy",
  "httparse",
+ "once_cell",
  "regex",
  "ring",
  "rustls",
