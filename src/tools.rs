@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    eds::{Attachment, Eds, Error, Route, queries, routes},
+    eds::{Attachment, Eds, Error, Route, routes},
     mcp::{self, Access, Registry, Tool},
 };
 use schemars::JsonSchema;
@@ -54,13 +54,22 @@ struct Confirm {
     confirm: bool,
 }
 
+// One immutable schema per declaration, independent of server settings.
+macro_rules! tool_schema {
+    ($ty:ty) => {{
+        static SCHEMA: std::sync::LazyLock<Value> =
+            std::sync::LazyLock::new(|| json!(schemars::schema_for!($ty)));
+        &*SCHEMA
+    }};
+}
+
 macro_rules! operation {
     ($access:expr,$name:ident,$ty:ty,$desc:literal) => {
         Tool {
             access: $access,
             name: stringify!($name),
             description: $desc,
-            schema: || schemars::schema_for!($ty),
+            schema: || tool_schema!($ty),
             run: |eds, args| {
                 let input = <$ty>::deserialize(args)
                     .map_err(|_| "Arguments do not match the tool schema")?;
@@ -99,7 +108,7 @@ const TOOLS: &[Tool<Eds>] = &[
         Access::Action(Eds::actions_enabled),
         execute_action,
         Confirm,
-        "Create a draft, request VID validation or delete an eligible document. Require explicit user approval, the exact previewed operation and input, preview_id and confirm=true. Never retry automatically. Check uncertain outcomes in EDS. Submission is manual."
+        "Create a draft, request VID validation or delete an eligible document. Require explicit user approval, the exact previewed operation and input, preview_id and confirm=true. Validation is asynchronous. Use execute_read with follow_up for current feedback, which may be stale. Never retry automatically. Check uncertain outcomes in EDS. Submission is manual."
     ),
 ];
 
@@ -117,14 +126,6 @@ const LOCAL: &[(&str, &str)] = &[
         "Lejupielādēt pielikumu. Retrieve a file as an embedded resource by id and attachment_id from local/attachments.",
     ),
 ];
-
-fn access(eds: &Eds, route: Route<'_>) -> (&'static str, bool) {
-    match route {
-        Route::Read | Route::Content(_) => ("read", true),
-        Route::Unsupported => ("unsupported", false),
-        _ => ("action", route.action_enabled(eds)),
-    }
-}
 
 fn matches_query(query: &str, key: &str, summary: &str, op: &Value) -> bool {
     let fields =
@@ -144,13 +145,13 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     let mut items = Vec::with_capacity(limit);
     let mut total = 0;
     let remote = catalog.operations.iter().map(|(key, op)| {
-        let summary = op["summary"].as_str().unwrap_or_default();
-        (key.as_str(), summary, Route::parse(key), op)
+        let summary = op.spec["summary"].as_str().unwrap_or_default();
+        (key.as_str(), summary, &op.spec)
     });
     let local = LOCAL
         .iter()
-        .map(|&(key, summary)| (key, summary, Route::Read, &Value::Null));
-    for (key, summary, route, op) in remote.chain(local) {
+        .map(|&(key, summary)| (key, summary, &Value::Null));
+    for (key, summary, op) in remote.chain(local) {
         if !query.is_empty() && !matches_query(&query, key, summary, op) {
             continue;
         }
@@ -158,15 +159,15 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         if total <= args.offset || items.len() == limit {
             continue;
         }
-        let (kind, allowed) = access(eds, route);
-        let enabled = allowed
-            && match route {
-                Route::Read => true,
-                Route::Content(code) => routes::content_contract(code, op, &catalog),
-                Route::Draft(draft) => eds.draft_schema(draft, &catalog).is_ok(),
-                Route::Unsupported => false,
-                _ => route.document_action_schema(&catalog).is_ok(),
-            };
+        let route = if op.is_null() {
+            Route::Read
+        } else {
+            Route::parse(key)
+        };
+        let (kind, enabled) = route.access(eds, || match route {
+            Route::Content(code) => routes::content_contract(code, op, &catalog),
+            _ => catalog.input_schema(key).is_ok(),
+        });
         items.push(json!({
             "operation": key,
             "access": kind,
@@ -176,53 +177,38 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     }
     let end = args.offset + items.len();
 
-    Ok(mcp::json_result(json!({
-        "total": total,
-        "next_offset": (end < total).then_some(end),
-        "operations": items
-    })))
+    let mut page = json!({"total": total, "next_offset": (end < total).then_some(end)});
+    page["operations"] = Value::Array(items);
+    Ok(mcp::json_result(page))
 }
 
 fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
     let key = &args.operation;
     if let Some((_, description)) = LOCAL.iter().find(|(name, _)| name == key) {
         let schema = if key == "local/attachment" {
-            schemars::schema_for!(GetAttachment)
+            tool_schema!(GetAttachment)
         } else {
-            schemars::schema_for!(GetDocument)
+            tool_schema!(GetDocument)
         };
         return Ok(mcp::json_result(json!({
             "operation":key, "access":"read", "enabled":true,
             "description":description, "input_schema":schema
         })));
     }
-    let route = Route::parse(key);
-    let (kind, enabled) = access(eds, route);
     let catalog = eds.catalog()?;
-    let op = catalog
-        .operations
-        .get(key)
+    let (op, schema) = catalog
+        .lookup(key)
         .ok_or(Error::InvalidInput("Unknown operation"))?;
+    let route = Route::parse(key);
+    let (kind, enabled) = route.access(eds, || schema.is_some());
     let mut result = json!({
         "operation": key, "access": kind, "enabled": enabled,
         "summary": op["summary"], "responses": op["responses"]
     });
-    if let Route::Draft(draft) = route {
-        let schema = eds.draft_schema(draft, &catalog)?;
-        if let Some(fields) = schema.get("x-unresolved-required") {
-            result["warning"] = json!(routes::UNRESOLVED_WARNING);
-            result["unresolved_required"] = fields.clone();
-        }
+    if route != Route::Unsupported {
+        let schema = schema.ok_or(Error::Swagger)?;
+        routes::draft_warnings(schema, &mut result);
         result["input_schema"] = schema.clone();
-    } else if route.is_read() {
-        if let Route::Content(code) = route
-            && !routes::content_contract(code, op, &catalog)
-        {
-            return Err(Error::Swagger);
-        }
-        result["input_schema"] = queries::schema(key, op)?;
-    } else if route != Route::Unsupported {
-        result["input_schema"] = route.document_action_schema(&catalog)?;
     }
     Ok(mcp::json_result(result))
 }

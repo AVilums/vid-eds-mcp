@@ -115,11 +115,11 @@ fn confirmed_draft_round_trip() {
         ..Eds::new(Settings::default())
     };
     let cached = || {
-        eds.draft_schemas
-            .get()
-            .into_iter()
-            .flat_map(|slots| slots.values())
-            .filter(|slot| slot.get().is_some())
+        let cache = eds.catalog.lock().unwrap();
+        cache
+            .iter()
+            .flat_map(|catalog| catalog.operations.values())
+            .filter(|op| op.input_schema.get().is_some())
             .count()
     };
     assert_eq!(cached(), 0);
@@ -257,7 +257,7 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
     server.join().unwrap();
 }
 
-fn deletion(scenario: &str) -> Result<Value, Error> {
+fn document_fixture() -> (Value, Value) {
     let doc = json!({"Id":42,"DokumentaVeids":"MN","DokumentaVersija":"MNv6","Izveidots":"2026-01-01","StatussId":0,"Statuss":"ready","IrBridinajumi":true,"VarIesniegt":true,"VarDzest":true});
     let mut props = json!({});
     for (name, value) in doc.as_object().unwrap() {
@@ -273,8 +273,14 @@ fn deletion(scenario: &str) -> Result<Value, Error> {
         json!([{"name":"id","in":"path","type":"integer","format":"int32","required":true}]);
     let spec = json!({"swagger":"2.0","paths":{
         "/api/doc/{id}":{"get":{"parameters":params,"responses":{"200":{"schema":{"$ref":"#/definitions/Documents.Dokuments"}}}},"delete":{"parameters":params,"responses":{"204":{}}}},
+        "/api/doc/{id}/validate":{"get":{"parameters":params,"responses":{"202":{}}}},
         "/api/doc/mnv6/{id}":{"get":{"parameters":params,"responses":{"200":{"schema":{"$ref":"#/definitions/MNv6.Body"}}}}}
     },"definitions":{"MNv6.Body":{"type":"object"},"Documents.Dokuments":{"properties":props}}});
+    (doc, spec)
+}
+
+fn deletion(scenario: &str) -> Result<Value, Error> {
+    let (doc, spec) = document_fixture();
     let details = "GET /api/doc/42";
     let content = "GET /api/doc/mnv6/42";
     let form = json!({"Saturs":"private","Summa":1});
@@ -483,12 +489,19 @@ fn transport_diagnostics_preserve_unrelated_errors() {
 fn document_content_limits_apply_after_removing_embedded_files() {
     let (http, server) = loopback(|mut peer| {
         let large = "A".repeat(DEFAULT_JSON_LIMIT);
-        for body in [
+        for (index, body) in [
             json!({"Rows":[{"Saturs":large,"FileContent":large,"Amount":42}]}),
             json!({"Notes":large}),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             peer.expect("GET /api/doc?id=42&atgrieztIerakstus=1", None);
             peer.reply(200, r#"[{"Id":42,"DokumentaVersija":"MNv6"}]"#);
+            if index == 0 {
+                peer.expect(DISCOVERY, None);
+                peer.reply(200, &document_fixture().1.to_string());
+            }
             peer.expect("GET /api/doc/mnv6/42", None);
             peer.reply(200, &body.to_string());
         }
@@ -514,12 +527,8 @@ fn validation_requires_a_matching_contract_and_single_use_preview() {
     });
     let args = json!({"id":42});
     let set_contract = |responses: Value| {
-        let spec = json!({"swagger":"2.0","definitions":{},"paths":{
-            "/api/doc/{id}/validate":{"get":{
-                "parameters":[{"name":"id","in":"path","type":"integer","required":true}],
-                "responses":responses
-            }}
-        }});
+        let (_, mut spec) = document_fixture();
+        spec["paths"]["/api/doc/{id}/validate"]["get"]["responses"] = responses.clone();
         let mut catalog = Catalog::parse(spec.to_string().as_bytes()).unwrap();
         if responses.is_null() {
             catalog.operations.remove(VALIDATE);
@@ -549,26 +558,20 @@ fn validation_requires_a_matching_contract_and_single_use_preview() {
     }
 }
 
-#[test]
-fn validation_polls_only_document_details_and_reports_pending_on_read_failure() {
-    let (http, server) = loopback(|mut peer| {
+fn validation(document_id: i32, status: u16) -> Result<Value, Error> {
+    let (http, server) = loopback(move |mut peer| {
+        let (mut doc, spec) = document_fixture();
+        doc["Id"] = json!(document_id);
         peer.expect(DISCOVERY, None);
-        peer.reply(
-            200,
-            &json!({"swagger":"2.0","definitions":{},"paths":{
-                "/api/doc/{id}/validate":{"get":{
-                    "parameters":[{"name":"id","in":"path","type":"integer","required":true}],
-                    "responses":{"202":{}}
-                }}
-            }})
-            .to_string(),
-        );
+        peer.reply(200, &spec.to_string());
         peer.expect("GET /api/doc/42", None);
-        peer.reply(200, r#"{"Id":42,"StatussId":4,"Statuss":"pending"}"#);
-        peer.expect("GET /api/doc/42/validate", None);
-        peer.reply(202, "");
-        peer.expect("GET /api/doc/42", None);
-        peer.reply(403, "");
+        peer.reply(200, &doc.to_string());
+        if document_id == 42 {
+            peer.expect("GET /api/doc/42/validate", None);
+            peer.reply(status, "");
+        }
+        // The client must close without polling or replaying the action.
+        assert!(peer.0.fill_buf().unwrap().is_empty());
     });
     let eds = Eds {
         http,
@@ -581,9 +584,100 @@ fn validation_polls_only_document_details_and_reports_pending_on_read_failure() 
     let args = json!({"id":42});
     let preview = eds.preview_action(VALIDATE, &args).unwrap();
     let token = preview["preview_id"].as_str().unwrap();
-    let result = eds.execute_action(VALIDATE, &args, token, true).unwrap();
-    assert_eq!(result["request_accepted"], true);
-    assert_eq!(result["pending"], true);
-    assert!(result["follow_up_error"].as_str().unwrap().contains("403"));
+    let result = eds.execute_action(VALIDATE, &args, token, true);
+    assert!(eds.execute_action(VALIDATE, &args, token, true).is_err());
+    drop(eds);
     server.join().unwrap();
+    result
+}
+
+#[test]
+fn validation_returns_a_read_without_guessing_job_completion() {
+    let result = validation(42, 202).unwrap();
+    assert_eq!(
+        result,
+        json!({
+            "id":42, "operation":VALIDATE, "request_accepted":true, "pending":true,
+            "follow_up":{"operation":"GET /api/doc/{id}","input":{"id":42}}
+        })
+    );
+}
+
+#[test]
+fn validation_requires_matching_details_and_explicit_acceptance() {
+    assert!(matches!(validation(43, 202), Err(Error::InvalidResponse)));
+    assert!(matches!(validation(42, 403), Err(Error::Status(403))));
+    for code in [200, 204, 500] {
+        assert!(matches!(
+            validation(42, code),
+            Err(Error::ValidationUnknown)
+        ));
+    }
+}
+
+#[test]
+fn direct_and_local_reads_reject_mismatched_form_models_before_downloading() {
+    let (http, server) = loopback(|mut peer| {
+        let (_, mut spec) = document_fixture();
+        spec["paths"]["/api/doc/mnv6/{id}"]["get"]["responses"]["200"]["schema"]["$ref"] =
+            json!("#/definitions/Other.Body");
+        spec["definitions"]["Other.Body"] = json!({"type":"object"});
+        for index in 0..3 {
+            peer.expect("GET /api/doc?id=42&atgrieztIerakstus=1", None);
+            peer.reply(200, r#"[{"Id":42,"DokumentaVersija":"MNv6"}]"#);
+            if index == 0 {
+                peer.expect(DISCOVERY, None);
+                peer.reply(200, &spec.to_string());
+            }
+        }
+        assert!(peer.0.fill_buf().unwrap().is_empty());
+    });
+    let eds = Eds {
+        http,
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            ..Default::default()
+        })
+    };
+    assert!(matches!(eds.get_document_content(42), Err(Error::Swagger)));
+    assert!(matches!(
+        eds.list_document_attachments(42),
+        Err(Error::Swagger)
+    ));
+    assert!(matches!(
+        eds.get_document_attachment(42, &"a".repeat(43)),
+        Err(Error::Swagger)
+    ));
+    for _ in 0..2 {
+        assert!(matches!(
+            eds.read("GET /api/doc/mnv6/{id}", json!({"id":42})),
+            Err(Error::Swagger)
+        ));
+    }
+    drop(eds);
+    server.join().unwrap();
+}
+
+#[test]
+fn cached_schemas_do_not_grant_action_access() {
+    let (_, spec) = document_fixture();
+    let catalog = Arc::new(Catalog::parse(spec.to_string().as_bytes()).unwrap());
+    for enabled in [true, false, true] {
+        let eds = Eds {
+            catalog: Mutex::new(Some(catalog.clone())),
+            ..Eds::new(Settings {
+                validation_enabled: enabled,
+                ..Default::default()
+            })
+        };
+        let op = &catalog.operations[VALIDATE];
+        assert_eq!(
+            crate::eds::Route::parse(VALIDATE)
+                .access(&eds, || catalog.input_schema(VALIDATE).is_ok()),
+            ("action", enabled)
+        );
+        assert!(op.input_schema.get().unwrap().is_some());
+        let preview = eds.preview_action(VALIDATE, &json!({"id":42})).unwrap();
+        assert_eq!(preview["preview_id"].is_string(), enabled);
+    }
 }

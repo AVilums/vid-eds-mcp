@@ -22,5 +22,4 @@ rustc-ice-*.txt
 !.env.example
 
 /.local/
-/docs
 **/swagger.json

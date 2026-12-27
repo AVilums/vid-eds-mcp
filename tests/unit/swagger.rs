@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::Settings;
-use crate::eds::{Eds, routes};
+use crate::eds::Eds;
 
 fn schema() -> Value {
     let catalog=Catalog::parse(json!({
@@ -22,7 +22,7 @@ fn schema() -> Value {
             "Unused":{"type":"object","properties":{}}
         }
     }).to_string().as_bytes()).unwrap();
-    routes::draft_schema(&catalog, "POST /api/doc/mmkv1").unwrap()
+    catalog.input_schema("POST /api/doc/mmkv1").unwrap().clone()
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn method_and_path_disambiguate_ids_and_incomplete_contracts_fail() {
     },"definitions":{}});
     let catalog = Catalog::parse(spec.to_string().as_bytes()).unwrap();
     assert_eq!(catalog.operations.len(), 3);
-    assert!(routes::draft_schema(&catalog, "POST /api/doc/newv1").is_err());
+    assert!(catalog.input_schema("POST /api/doc/newv1").is_err());
     assert!(Catalog::parse(b"{}").is_none());
 }
 
@@ -122,6 +122,10 @@ fn dynamic_routes_require_one_versioned_segment() {
         "av01",
         "av1?x=bv1",
         "av1#bv1",
+        "av1\n",
+        "āv1",
+        "av١",
+        "1av2",
     ] {
         for key in [
             format!("POST /api/doc/{code}"),
@@ -139,13 +143,16 @@ fn dynamic_drafts_require_matching_models_and_creation_status() {
         "responses":{"201":{"schema":{"type":"integer"}}}
     }}},"definitions":{"Futurev12.Body":{"type":"object","properties":{"Amount":{"type":"number"}}}}});
     let resolves = |spec: &Value| {
-        routes::draft_schema(
-            &Catalog::parse(spec.to_string().as_bytes()).unwrap(),
-            "POST /api/doc/futurev12",
-        )
-        .is_ok()
+        Catalog::parse(spec.to_string().as_bytes())
+            .unwrap()
+            .input_schema("POST /api/doc/futurev12")
+            .is_ok()
     };
     assert!(resolves(&spec));
+    let catalog = Catalog::parse(spec.to_string().as_bytes()).unwrap();
+    let key = "POST /api/doc/futurev12";
+    let first = catalog.input_schema(key).unwrap();
+    assert!(std::ptr::eq(first, catalog.input_schema(key).unwrap()));
     spec["paths"]["/api/doc/futurev12"]["post"]["responses"]["201"]["schema"]["type"] =
         json!("string");
     assert!(!resolves(&spec));

@@ -52,25 +52,17 @@ impl EdsRequest<'_> {
         Ok(self)
     }
 
-    pub(super) fn json<T: DeserializeOwned>(self) -> Result<T, Error> {
-        self.json_with_limit(DEFAULT_JSON_LIMIT)
-    }
-
-    pub(super) fn json_with_limit<T: DeserializeOwned>(self, limit: usize) -> Result<T, Error> {
-        let reply = self.send(limit)?;
+    pub(super) fn json<T: DeserializeOwned>(self, limit: usize) -> Result<T, Error> {
+        let reply = self.get(limit)?;
         serde_json::from_slice(&reply.body).map_err(|_| Error::InvalidResponse)
     }
 
-    pub(super) fn send(self, limit: usize) -> Result<Reply, Error> {
+    pub(super) fn action(self, method: Method<'_>) -> Result<Reply, Error> {
+        self.exchange(method, 64 * 1024)
+    }
+
+    pub(super) fn get(self, limit: usize) -> Result<Reply, Error> {
         self.exchange(Method::Get, limit)
-    }
-
-    pub(super) fn post_json(self, body: &str, limit: usize) -> Result<Reply, Error> {
-        self.exchange(Method::Post(body), limit)
-    }
-
-    pub(super) fn delete(self) -> Result<Reply, Error> {
-        self.exchange(Method::Delete, 64 * 1024)
     }
 
     fn exchange(self, method: Method<'_>, limit: usize) -> Result<Reply, Error> {

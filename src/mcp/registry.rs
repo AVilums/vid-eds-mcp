@@ -10,21 +10,13 @@ impl<C> Access<C> {
     // All operations are confined to the VID catalog and configured EDS account.
     // Previews leave EDS unchanged but can issue a fresh single-use ID.
     fn annotations(&self) -> Value {
-        match self {
-            Self::ReadOnly => json!({
-                "readOnlyHint": true, "destructiveHint": false,
-                "idempotentHint": true, "openWorldHint": false
-            }),
-            Self::Preview => json!({
-                "readOnlyHint": true, "destructiveHint": false,
-                "idempotentHint": false, "openWorldHint": false
-            }),
-            // One execution tool covers creation, validation and potentially deletion.
-            Self::Action(_) => json!({
-                "readOnlyHint": false, "destructiveHint": true,
-                "idempotentHint": false, "openWorldHint": false
-            }),
-        }
+        let action = matches!(self, Self::Action(_));
+        json!({
+            "readOnlyHint": !action,
+            "destructiveHint": action,
+            "idempotentHint": matches!(self, Self::ReadOnly),
+            "openWorldHint": false
+        })
     }
 }
 
@@ -32,7 +24,7 @@ pub struct Tool<C> {
     pub name: &'static str,
     pub description: &'static str,
     pub access: Access<C>,
-    pub schema: fn() -> schemars::Schema,
+    pub schema: fn() -> &'static Value,
     pub run: fn(&C, &Value) -> Result<Value, String>,
 }
 
@@ -66,9 +58,7 @@ impl<C> Registry<C> {
                 })
             })
             .collect();
-        let mut result = json!({});
-        result["tools"] = Value::Array(tools);
-        result
+        Value::from_iter([("tools", Value::Array(tools))])
     }
 
     pub(super) fn call(&self, params: &Value) -> Result<Value, &'static str> {

@@ -113,11 +113,7 @@ impl FileData {
 
 fn collect(value: Value, files: &mut Vec<Attachment>) -> Result<(), Error> {
     match value {
-        Value::Array(items) => {
-            for item in items {
-                collect(item, files)?;
-            }
-        }
+        Value::Array(items) => items.into_iter().try_for_each(|item| collect(item, files)),
         Value::Object(fields) => {
             let vat = fields.contains_key("FileContent") || fields.contains_key("FileName");
             let standard = fields.contains_key("Saturs")
@@ -127,15 +123,15 @@ fn collect(value: Value, files: &mut Vec<Attachment>) -> Result<(), Error> {
                 let file: FileData = serde_json::from_value(Value::Object(fields))
                     .map_err(|_| Error::InvalidResponse)?;
                 files.push(file.attachment()?);
+                Ok(())
             } else {
-                for item in fields.into_values() {
-                    collect(item, files)?;
-                }
+                fields
+                    .into_values()
+                    .try_for_each(|item| collect(item, files))
             }
         }
-        _ => {}
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]

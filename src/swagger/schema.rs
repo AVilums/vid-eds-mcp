@@ -146,30 +146,23 @@ fn compare_numbers(left: &Value, right: &Value) -> Option<Ordering> {
 fn decimal_parts(raw: &str) -> Option<(i8, i64, impl Iterator<Item = u8> + '_)> {
     let unsigned = raw.trim_start_matches('-');
     let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
-    let fraction_len = mantissa
-        .split_once('.')
-        .map_or(0, |(_, fraction)| fraction.len());
     let significant = mantissa.trim_start_matches(['0', '.']);
-    let sign = if significant.is_empty() {
-        0
-    } else if raw.starts_with('-') {
-        -1
-    } else {
-        1
-    };
-    let count = significant.bytes().filter(u8::is_ascii_digit).count();
-    let position = if sign == 0 {
-        0
-    } else {
-        exponent
-            .parse::<i64>()
-            .ok()?
-            .checked_add(count as i64 - fraction_len as i64)?
-    };
+    let sign = if raw.starts_with('-') { -1 } else { 1 };
     let digits = significant
         .trim_end_matches(['0', '.'])
         .bytes()
         .filter(u8::is_ascii_digit);
+    if significant.is_empty() {
+        return Some((0, 0, digits));
+    }
+    let fraction_len = mantissa
+        .split_once('.')
+        .map_or(0, |(_, fraction)| fraction.len());
+    let count = significant.bytes().filter(u8::is_ascii_digit).count();
+    let position = exponent
+        .parse::<i64>()
+        .ok()?
+        .checked_add(count as i64 - fraction_len as i64)?;
     Some((sign, position, digits))
 }
 

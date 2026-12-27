@@ -61,7 +61,12 @@ impl Client {
     }
 
     fn request(&self, path: &str, bearer: Option<&str>, method: Method<'_>) -> io::Result<String> {
-        if !path.starts_with('/') || !path.bytes().all(|b| b.is_ascii_graphic()) {
+        if !path.starts_with('/')
+            || !path
+                .bytes()
+                .chain(bearer.unwrap_or_default().bytes())
+                .all(|b| b.is_ascii_graphic())
+        {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let (verb, body_len) = match method {
@@ -80,18 +85,11 @@ impl Client {
             env!("CARGO_PKG_VERSION")
         ).unwrap();
         if let Some(key) = bearer {
-            if !key.bytes().all(|b| b.is_ascii_graphic()) {
-                return Err(io::ErrorKind::InvalidInput.into());
-            }
             write!(request, "authorization: Bearer {key}\r\n").unwrap();
         }
         if let Method::Post(body) = method {
-            write!(
-                request,
-                "content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
+            request.push_str("content-type: application/json\r\n");
+            write!(request, "content-length: {body_len}\r\n\r\n{body}").unwrap();
         } else {
             request.push_str("\r\n");
         }
@@ -146,14 +144,14 @@ impl Client {
     }
 
     fn connect(&self, until: Instant) -> io::Result<BufReader<Conn>> {
-        let addresses: Vec<_> = (self.host, 443).to_socket_addrs()?.collect();
+        let mut addresses = (self.host, 443).to_socket_addrs()?.peekable();
         let mut failure = io::Error::from(io::ErrorKind::NotFound);
-        for (i, address) in addresses.iter().enumerate() {
+        while let Some(address) = addresses.next() {
             let mut left = until.saturating_duration_since(Instant::now());
-            if i + 1 < addresses.len() {
+            if addresses.peek().is_some() {
                 left = left.min(CONNECT_ATTEMPT);
             }
-            match TcpStream::connect_timeout(address, left.max(Duration::from_millis(1))) {
+            match TcpStream::connect_timeout(&address, left.max(Duration::from_millis(1))) {
                 Ok(tcp) => {
                     tcp.set_nodelay(true)?;
                     let name = ServerName::try_from(self.host).map_err(io::Error::other)?;
@@ -192,12 +190,10 @@ fn exchange(
             .filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|s| s.parse().ok())
             .ok_or_else(bad)?;
-        if status == 101 {
-            return Err(bad());
-        }
-        // Skip interim replies such as 100 Continue.
-        if !(100..200).contains(&status) {
-            break (status, head);
+        match status {
+            101 => return Err(bad()),
+            100..=199 => continue, // Skip interim replies such as 100 Continue.
+            _ => break (status, head),
         }
     };
     let (body, framed) = if matches!(status, 204 | 304) {

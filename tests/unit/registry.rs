@@ -6,7 +6,7 @@ fn actions_have_independent_access_checks() {
         name: "first",
         description: "First action",
         access: Access::Action(|first| *first),
-        schema: || schemars::schema_for!(()),
+        schema: || &Value::Null,
         run: |_, _| Ok(json_result(json!({"ok":true}))),
     };
     const SECOND: Tool<bool> = Tool {

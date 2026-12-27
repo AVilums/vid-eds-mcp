@@ -1,6 +1,10 @@
 use super::*;
 use crate::swagger::Catalog;
 
+fn prepare_fixture(key: &str, op: &Value, input: &mut Value) -> Result<(), Error> {
+    prepare(key, &schema(key, op)?, input)
+}
+
 fn params(names: &[(&str, &str, bool)]) -> Value {
     let mut list = Vec::new();
     for &(name, kind, required) in names {
@@ -23,7 +27,7 @@ fn payments_require_valid_dates_and_encode_native_query() {
         ("saistibasDokumentaNr", "string", false),
     ]);
     let mut valid = json!({"periodsNo":"2024-02-29","periodsLidz":"2024-03-01","saistibasDokumentaNr":"A+B & C"});
-    prepare(PAYMENTS, &op, &mut valid).unwrap();
+    prepare_fixture(PAYMENTS, &op, &mut valid).unwrap();
     assert_eq!(
         serde_urlencoded::to_string(swagger::read::query(&valid).unwrap()).unwrap(),
         "atgrieztIerakstus=10&izlaistIerakstus=0&periodsLidz=2024-03-01&periodsNo=2024-02-29&saistibasDokumentaNr=A%2BB+%26+C"
@@ -42,9 +46,9 @@ fn payments_require_valid_dates_and_encode_native_query() {
     ] {
         let mut bad = valid.clone();
         bad[field] = val;
-        assert!(prepare(PAYMENTS, &op, &mut bad).is_err(), "{field}");
+        assert!(prepare_fixture(PAYMENTS, &op, &mut bad).is_err(), "{field}");
     }
-    assert!(prepare(PAYMENTS, &op, &mut json!({})).is_err());
+    assert!(prepare_fixture(PAYMENTS, &op, &mut json!({})).is_err());
 }
 
 #[test]
@@ -55,14 +59,14 @@ fn native_paging_and_current_official_defaults() {
         (LIMIT, "integer", false),
     ]);
     for mut args in [json!({}), json!({"aktuals":null,"atgrieztIerakstus":null})] {
-        prepare("GET /api/officials", &op, &mut args).unwrap();
+        prepare_fixture("GET /api/officials", &op, &mut args).unwrap();
         assert_eq!(
             args,
             json!({"aktuals":true,"atgrieztIerakstus":10,"izlaistIerakstus":0})
         );
     }
     let mut args = json!({"aktuals":false});
-    prepare("GET /api/officials", &op, &mut args).unwrap();
+    prepare_fixture("GET /api/officials", &op, &mut args).unwrap();
     assert_eq!(args["aktuals"], false);
 }
 
@@ -70,9 +74,11 @@ fn native_paging_and_current_official_defaults() {
 fn date_filters_are_independent() {
     for (a, b) in RANGES {
         let op = params(&[(a, "string", false), (b, "string", false)]);
-        assert!(prepare("test", &op, &mut json!({(a):"2025-01-01",(b):"2024-12-31"})).is_err());
-        assert!(prepare("test", &op, &mut json!({(b):"2025-02-29"})).is_err());
-        prepare("test", &op, &mut json!({(a):"2025-01-01"})).unwrap();
+        assert!(
+            prepare_fixture("test", &op, &mut json!({(a):"2025-01-01",(b):"2024-12-31"})).is_err()
+        );
+        assert!(prepare_fixture("test", &op, &mut json!({(b):"2025-02-29"})).is_err());
+        prepare_fixture("test", &op, &mut json!({(a):"2025-01-01"})).unwrap();
     }
 }
 
@@ -84,12 +90,12 @@ fn taxbook_flags_and_optional_filters() {
     ]);
     op["parameters"][1]["maxLength"] = json!(11);
     for value in [json!(3), json!(false), json!("0")] {
-        assert!(prepare("test", &op, &mut json!({"pmnmIzmainas":value})).is_err());
+        assert!(prepare_fixture("test", &op, &mut json!({"pmnmIzmainas":value})).is_err());
     }
     for value in ["", "  ", "123456789012"] {
-        assert!(prepare("test", &op, &mut json!({"iesniedzejs":value})).is_err());
+        assert!(prepare_fixture("test", &op, &mut json!({"iesniedzejs":value})).is_err());
     }
-    prepare(
+    prepare_fixture(
         "test",
         &op,
         &mut json!({"pmnmIzmainas":0,"iesniedzejs":"001"}),
@@ -123,7 +129,7 @@ fn native_page_metadata_and_dictionary_search() {
         json!({"data":[{"Key":"2","Value":"Ārste"}],"total":3,"next_offset":2})
     );
     let mut q = json!({"query":"āR",(LIMIT):1});
-    prepare(POSITIONS, &json!({}), &mut q).unwrap();
+    prepare_fixture(POSITIONS, &json!({}), &mut q).unwrap();
     let result = page(POSITIONS, &q, rows).unwrap();
     assert_eq!(
         result,
@@ -162,9 +168,9 @@ fn invalid_locations_and_defaults_fail_closed() {
     let key = "GET /api/doc/{id}";
     assert!(schema(key, &op).is_err());
     op["parameters"][0]["in"] = json!("path");
-    prepare(key, &op, &mut json!({"id":42})).unwrap();
-    assert!(prepare(key, &op, &mut json!({"id":0})).is_err());
-    assert!(prepare(key, &op, &mut json!({"id":"42/submit"})).is_err());
+    prepare_fixture(key, &op, &mut json!({"id":42})).unwrap();
+    assert!(prepare_fixture(key, &op, &mut json!({"id":0})).is_err());
+    assert!(prepare_fixture(key, &op, &mut json!({"id":"42/submit"})).is_err());
     op["parameters"][0]["in"] = json!("header");
     assert!(schema(key, &op).is_err());
     assert!(schema(PAYMENTS, &json!({})).is_err());
@@ -214,12 +220,15 @@ fn audit_read_contracts() {
         }
     }
     let mut count = 0;
-    for (key, op) in &catalog.operations {
+    for (key, operation) in &catalog.operations {
+        let op = &operation.spec;
         if !Route::parse(key).is_read() {
             continue;
         }
         count += 1;
-        let s = schema(key, op).unwrap_or_else(|_| panic!("{key}"));
+        let s = catalog
+            .input_schema(key)
+            .unwrap_or_else(|_| panic!("{key}"));
         let mut input = json!({});
         for k in s["required"].as_array().unwrap() {
             let name = k.as_str().unwrap();
@@ -229,7 +238,7 @@ fn audit_read_contracts() {
                 json!("2025-01-01")
             };
         }
-        prepare(key, op, &mut input).unwrap_or_else(|e| panic!("{key} {e}"));
+        prepare(key, s, &mut input).unwrap_or_else(|e| panic!("{key} {e}"));
         if let Route::Content(code) = Route::parse(key) {
             assert!(
                 crate::eds::routes::content_contract(code, op, &catalog),
@@ -248,5 +257,72 @@ fn audit_read_contracts() {
     assert!(
         count >= 86,
         "expected at least the 86 reviewed reads, got {count}"
+    );
+}
+
+#[test]
+fn schema_cache_is_shared_across_readers_and_isolated_between_catalogs() {
+    let parse = |op: Value| {
+        let spec = json!({"swagger":"2.0","definitions":{},"paths":{"/api/doc/{id}":{"get":op}}});
+        Catalog::parse(spec.to_string().as_bytes()).unwrap()
+    };
+    let key = routes::DETAILS;
+    let valid =
+        parse(json!({"parameters":[{"name":"id","type":"integer","in":"path","required":true}]}));
+    let invalid = parse(json!({}));
+    for _ in 0..2 {
+        assert!(matches!(invalid.input_schema(key), Err(Error::Swagger)));
+    }
+    assert_eq!(invalid.operations[key].input_schema.get(), Some(&None));
+    std::thread::scope(|scope| {
+        let lookup = || valid.input_schema(key).unwrap();
+        let other = scope.spawn(lookup);
+        assert!(std::ptr::eq(lookup(), other.join().unwrap()));
+    });
+    let schema = valid.input_schema(key).unwrap();
+    assert!(prepare(key, schema, &mut json!({"id":0})).is_err());
+    prepare(key, schema, &mut json!({"id":1})).unwrap();
+}
+
+#[test]
+#[ignore = "local read schema benchmark, run with --release --ignored --nocapture"]
+fn benchmark_read_schemas() {
+    use std::{hint::black_box, time::Instant};
+    let bytes = std::fs::read(".local/swagger.json").unwrap();
+    let mut catalog = Catalog::parse(&bytes).unwrap();
+    let keys: Vec<_> = catalog
+        .operations
+        .keys()
+        .filter(|k| Route::parse(k).is_read())
+        .cloned()
+        .collect();
+    assert!(!keys.is_empty());
+    let mut cold = Vec::new();
+    let mut warm = Vec::new();
+    for _ in 0..31 {
+        for op in catalog.operations.values_mut() {
+            op.input_schema.take();
+        }
+        let pass = || {
+            for key in &keys {
+                black_box(catalog.input_schema(black_box(key)).unwrap());
+            }
+        };
+        let start = Instant::now();
+        pass();
+        cold.push(start.elapsed());
+        let start = Instant::now();
+        for _ in 0..100 {
+            pass();
+        }
+        warm.push(start.elapsed() / 100);
+    }
+    cold.sort();
+    warm.sort();
+    eprintln!(
+        "{} read schemas, median per full pass: cold {:?}, warm {:?}",
+        keys.len(),
+        cold[15],
+        warm[15]
     );
 }
