@@ -196,3 +196,21 @@ fn numeric_bounds_use_exact_json_values() {
     assert!(validate(&integer, &json!(9007199254740992_i64)).is_ok());
     assert!(validate(&integer, &json!(9007199254740993_i64)).is_err());
 }
+
+#[test]
+fn validation_paths_stop_before_unknown_keys_and_omit_values() {
+    let schema = schema();
+    for (input, message) in [
+        (json!([]), "Invalid input at /: expected object"),
+        (
+            json!({"Rows":[{"NmrKods":"X1","private":"secret"}]}),
+            "Invalid input at /Rows/0: unknown or non-writable field",
+        ),
+        (
+            json!({"Rows":[{"NmrKods":"X1"},{"NmrKods":"bad"}]}),
+            "Invalid input at /Rows/1/NmrKods: pattern mismatch",
+        ),
+    ] {
+        assert_eq!(validate(&schema, &input).unwrap_err(), message);
+    }
+}
