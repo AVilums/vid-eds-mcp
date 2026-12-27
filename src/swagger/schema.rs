@@ -4,30 +4,29 @@ use std::{cmp::Ordering, collections::HashMap};
 
 /// Return a schema-owned path, never caller-supplied values or unknown field names.
 pub fn validate(root: &Value, input: &Value) -> Result<(), String> {
-    let mut validator = Validator {
+    Validator {
         root,
         patterns: HashMap::new(),
-    };
-    validator.check(root, input, "", 0)
+    }
+    .check(root, input, format_args!(""), 0)
 }
 
 struct Validator<'a> {
     root: &'a Value,
-    patterns: HashMap<&'a str, Result<regex::Regex, regex::Error>>,
+    patterns: HashMap<&'a str, Option<regex::Regex>>,
 }
 impl<'a> Validator<'a> {
     fn check(
         &mut self,
         rule: &'a Value,
         value: &Value,
-        path: &str,
+        path: std::fmt::Arguments<'_>,
         depth: usize,
     ) -> Result<(), String> {
         let error = |msg: &str| {
-            format!(
-                "Invalid input at {}: {msg}",
-                if path.is_empty() { "/" } else { path }
-            )
+            let path = path.to_string();
+            let path = if path.is_empty() { "/" } else { &path };
+            format!("Invalid input at {path}: {msg}")
         };
         if depth > 64 {
             return Err(error("schema nesting limit"));
@@ -64,13 +63,13 @@ impl<'a> Validator<'a> {
                     let field = props
                         .get(key)
                         .ok_or_else(|| error("unknown or non-writable field"))?;
-                    self.check(field, v, &format!("{path}/{key}"), depth + 1)?;
+                    self.check(field, v, format_args!("{path}/{key}"), depth + 1)?;
                 }
             }
             Some("array") => {
                 let items = value.as_array().ok_or_else(|| error("expected array"))?;
                 for (i, v) in items.iter().enumerate() {
-                    self.check(&rule["items"], v, &format!("{path}/{i}"), depth + 1)?;
+                    self.check(&rule["items"], v, format_args!("{path}/{i}"), depth + 1)?;
                 }
             }
             Some("string") => {
@@ -88,9 +87,9 @@ impl<'a> Validator<'a> {
                     let regex = self
                         .patterns
                         .entry(pattern)
-                        .or_insert_with(|| regex::Regex::new(pattern))
+                        .or_insert_with(|| regex::Regex::new(pattern).ok())
                         .as_ref()
-                        .map_err(|_| error("unsupported pattern"))?;
+                        .ok_or_else(|| error("unsupported pattern"))?;
                     if !regex.is_match(s) {
                         return Err(error("pattern mismatch"));
                     }
