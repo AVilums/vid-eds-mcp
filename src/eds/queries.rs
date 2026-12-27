@@ -2,6 +2,7 @@
 use super::{
     Eds, Error, Route,
     client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES, DOCUMENT_STATES_LIMIT},
+    documents::document_path,
     fields::for_model,
     routes::{self, PAYMENTS, POSITIONS, TAXI},
 };
@@ -29,7 +30,7 @@ impl Eds {
         prepare(key, catalog.input_schema(key)?, &mut input)?;
         if let Route::Content(code) = kind {
             let id = document_id(&input)?;
-            return self.authenticated(&format!("doc/{code}/{id}"))?.content();
+            return self.content(&format!("doc/{code}/{id}"));
         }
 
         let path = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
@@ -38,17 +39,19 @@ impl Eds {
         } else {
             DEFAULT_JSON_LIMIT
         };
-        let (mut request, document) = if key == routes::DETAILS {
+        let (mut path, document) = if key == routes::DETAILS {
             let id = document_id(&input)?;
             input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
-            (self.document_request(id)?, Some(id))
+            (document_path(id)?, Some(id))
         } else {
-            (self.authenticated(path)?, None)
+            (path.to_owned(), None)
         };
         if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
-            request = request.query(&swagger::read::query(&input).ok_or(Error::Swagger)?)?
+            let query = swagger::read::query(&input).ok_or(Error::Swagger)?;
+            path.push('?');
+            path.push_str(&serde_urlencoded::to_string(query).map_err(|_| Error::Request)?);
         }
-        let mut data: Value = request.json(limit)?;
+        let mut data: Value = self.get_json(&path, limit)?;
         let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
         catalog
             .filter_response(&op.spec["responses"]["200"]["schema"], &mut data, for_model)

@@ -1,9 +1,6 @@
 //! Resolve the document version before reading its content or attachments.
-use super::{
-    Eds, Error,
-    client::{DEFAULT_JSON_LIMIT, EdsRequest},
-    routes,
-};
+use super::{Eds, Error, client::DEFAULT_JSON_LIMIT, routes};
+use crate::http::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -24,12 +21,12 @@ struct Document {
     id: i32,
 }
 
-impl Eds {
-    pub(super) fn document_request(&self, id: i32) -> Result<EdsRequest<'_>, Error> {
-        validate_document_id(id)?;
-        self.authenticated(&format!("doc/{id}"))
-    }
+pub(super) fn document_path(id: i32) -> Result<String, Error> {
+    validate_document_id(id)?;
+    Ok(format!("doc/{id}"))
+}
 
+impl Eds {
     pub(super) fn complete_document_details(&self, id: i32, data: &mut Value) -> Result<(), Error> {
         if data["Id"] != id {
             return Err(Error::InvalidResponse);
@@ -46,10 +43,8 @@ impl Eds {
 
     fn listed_document_version(&self, id: i32) -> Result<String, Error> {
         validate_document_id(id)?;
-        let documents: Vec<Document> = self
-            .authenticated("doc")?
-            .query(&[("id", id), ("atgrieztIerakstus", 1)])?
-            .json(DEFAULT_JSON_LIMIT)?;
+        let path = format!("doc?id={id}&atgrieztIerakstus=1");
+        let documents: Vec<Document> = self.get_json(&path, DEFAULT_JSON_LIMIT)?;
         let missing = Error::InvalidInput("No accessible EDS document with this ID");
         documents
             .into_iter()
@@ -61,21 +56,21 @@ impl Eds {
     }
 
     pub fn get_document_content(&self, id: i32) -> Result<Value, Error> {
-        let (version, request) = self.listed_form_request(id)?;
+        let (version, path) = self.listed_form_path(id)?;
         let mut result = json!({"id":id,"version":version});
-        result["content"] = request.content()?;
+        result["content"] = self.content(&path)?;
         Ok(result)
     }
 
-    pub(super) fn listed_form_request(&self, id: i32) -> Result<(String, EdsRequest<'_>), Error> {
+    pub(super) fn listed_form_path(&self, id: i32) -> Result<(String, String), Error> {
         let version = self.listed_document_version(id)?;
         let code = content_route(&version).ok_or(Error::InvalidInput(
             "No supported EDS content route for this version. Use GET /api/doc/{id} for metadata and feedback.",
         ))?;
-        Ok((version, self.form_request(id, &code)?))
+        Ok((version, self.form_path(id, &code)?))
     }
 
-    pub(super) fn form_request(&self, id: i32, code: &str) -> Result<EdsRequest<'_>, Error> {
+    pub(super) fn form_path(&self, id: i32, code: &str) -> Result<String, Error> {
         validate_document_id(id)?;
         // Local helpers and deletion derive the route from VID metadata.
         let catalog = self.catalog()?;
@@ -84,7 +79,25 @@ impl Eds {
         if !catalog.content_contract(&op.spec, code) {
             return Err(Error::Swagger);
         }
-        self.authenticated(&format!("doc/{code}/{id}"))
+        Ok(format!("doc/{code}/{id}"))
+    }
+
+    pub(super) fn content(&self, path: &str) -> Result<Value, Error> {
+        // Embedded files count towards the wire limit, but not the content returned to MCP.
+        let mut bytes = self.request(path, Method::Get, FORM_LIMIT)?.body;
+        let mut form = parse_form(&bytes)?;
+        omit_file_data(&mut form);
+        // Reuse the download buffer for the compact JSON size check.
+        bytes.clear();
+        serde_json::to_writer(&mut bytes, &form).map_err(|_| Error::InvalidResponse)?;
+        if bytes.len() > DEFAULT_JSON_LIMIT {
+            return Err(Error::TooLarge);
+        }
+        Ok(form)
+    }
+
+    pub(super) fn full_form(&self, path: &str) -> Result<Value, Error> {
+        parse_form(&self.request(path, Method::Get, FORM_LIMIT)?.body)
     }
 }
 
@@ -108,26 +121,6 @@ fn omit_file_data(value: &mut Value) {
         }
         Value::Array(items) => items.iter_mut().for_each(omit_file_data),
         _ => {}
-    }
-}
-
-impl EdsRequest<'_> {
-    pub(super) fn content(self) -> Result<Value, Error> {
-        // Embedded files count towards the wire limit, but not the content returned to MCP.
-        let mut bytes = self.get(FORM_LIMIT)?.body;
-        let mut form = parse_form(&bytes)?;
-        omit_file_data(&mut form);
-        // Reuse the download buffer for the compact JSON size check.
-        bytes.clear();
-        serde_json::to_writer(&mut bytes, &form).map_err(|_| Error::InvalidResponse)?;
-        if bytes.len() > DEFAULT_JSON_LIMIT {
-            return Err(Error::TooLarge);
-        }
-        Ok(form)
-    }
-
-    pub(super) fn full_form(self) -> Result<Value, Error> {
-        parse_form(&self.get(FORM_LIMIT)?.body)
     }
 }
 

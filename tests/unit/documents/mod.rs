@@ -1,20 +1,11 @@
 use super::*;
-use crate::config::Settings;
 
 #[test]
 fn document_request_uses_only_the_numeric_id() {
-    let eds = Eds::new(Settings {
-        key: Some("dummy".into()),
-        ..Settings::default()
-    });
     for id in [-1, 0] {
-        assert!(matches!(
-            eds.document_request(id),
-            Err(Error::InvalidInput(_))
-        ));
+        assert!(matches!(document_path(id), Err(Error::InvalidInput(_))));
     }
-    let request = eds.document_request(42).unwrap();
-    assert_eq!(request.path, "/api/doc/42");
+    assert_eq!(document_path(42).unwrap(), "doc/42");
 }
 
 #[test]

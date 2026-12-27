@@ -1,9 +1,9 @@
 use super::{Eds, Error};
 use crate::{
-    http::{Client, Method, Reply},
+    http::{Method, Reply},
     swagger::Catalog,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use std::io;
 
 pub(super) const DEFAULT_JSON_LIMIT: usize = 2 * 1024 * 1024;
@@ -22,9 +22,7 @@ impl Eds {
             _name: String,
         }
 
-        let states: Vec<DocumentState> = self
-            .authenticated(DOCUMENT_STATES)?
-            .json(DOCUMENT_STATES_LIMIT)?;
+        let states: Vec<DocumentState> = self.get_json(DOCUMENT_STATES, DOCUMENT_STATES_LIMIT)?;
         Ok(states.len())
     }
 
@@ -43,7 +41,21 @@ impl Eds {
         })
     }
 
-    pub(super) fn authenticated(&self, path: &str) -> Result<EdsRequest<'_>, Error> {
+    pub(super) fn get_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        limit: usize,
+    ) -> Result<T, Error> {
+        let reply = self.request(path, Method::Get, limit)?;
+        serde_json::from_slice(&reply.body).map_err(|_| Error::InvalidResponse)
+    }
+
+    pub(super) fn request(
+        &self,
+        path: &str,
+        method: Method<'_>,
+        limit: usize,
+    ) -> Result<Reply, Error> {
         let key = self
             .settings
             .key
@@ -51,46 +63,9 @@ impl Eds {
             .map(str::trim)
             .filter(|k| !k.is_empty())
             .ok_or(Error::MissingKey)?;
-        Ok(EdsRequest {
-            http: &self.http,
-            path: format!("/api/{path}"),
-            key,
-        })
-    }
-}
-
-// Intentionally no Debug implementation. Requests contain credentials.
-pub(super) struct EdsRequest<'a> {
-    http: &'a Client,
-    pub(super) path: String,
-    key: &'a str,
-}
-
-impl EdsRequest<'_> {
-    pub(super) fn query(mut self, query: &impl Serialize) -> Result<Self, Error> {
-        let encoded = serde_urlencoded::to_string(query).map_err(|_| Error::Request)?;
-        self.path.push('?');
-        self.path.push_str(&encoded);
-        Ok(self)
-    }
-
-    pub(super) fn json<T: DeserializeOwned>(self, limit: usize) -> Result<T, Error> {
-        let reply = self.get(limit)?;
-        serde_json::from_slice(&reply.body).map_err(|_| Error::InvalidResponse)
-    }
-
-    pub(super) fn action(self, method: Method<'_>) -> Result<Reply, Error> {
-        self.exchange(method, 64 * 1024)
-    }
-
-    pub(super) fn get(self, limit: usize) -> Result<Reply, Error> {
-        self.exchange(Method::Get, limit)
-    }
-
-    fn exchange(self, method: Method<'_>, limit: usize) -> Result<Reply, Error> {
         let reply = self
             .http
-            .send(&self.path, Some(self.key), method, limit)
+            .send(&format!("/api/{path}"), Some(key), method, limit)
             .map_err(|e| transport_error(e.kind(), Error::Request))?;
         match reply.status {
             200..=299 => Ok(reply),

@@ -1,6 +1,7 @@
 use super::*;
 use crate::config::Settings;
 use crate::eds::routes::{DELETE, VALIDATE};
+use crate::http::Client;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},

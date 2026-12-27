@@ -1,7 +1,7 @@
 //! Preview and execute explicitly approved VID actions.
 use super::{
     Eds, Error, Route,
-    documents::content_route,
+    documents::{content_route, document_path},
     previews::{PREVIEW_TTL, binding},
     routes::{DELETE, DETAILS, VALIDATE},
 };
@@ -12,6 +12,8 @@ use crate::{
 use ring::digest::{self, Digest, SHA256};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+const ACTION_LIMIT: usize = 64 * 1024;
 
 impl Eds {
     pub fn actions_enabled(&self) -> bool {
@@ -89,8 +91,8 @@ impl Eds {
         let state = self.previews.consume(id, binding(operation, &body))?;
         match route {
             Route::Draft(code) => {
-                let request = self.authenticated(&format!("doc/{code}"))?;
-                let id = draft_result(request.action(Method::Post(&body)))?;
+                let path = format!("doc/{code}");
+                let id = draft_result(self.request(&path, Method::Post(&body), ACTION_LIMIT))?;
                 Ok(json!({"operation":operation,"id":id}))
             }
             Route::Validate => self.validate_document(document_id(data)?),
@@ -105,8 +107,7 @@ impl Eds {
         }
         self.read(DETAILS, json!({"id": id}))?;
         // This GET starts a job. VID gives no job ID to correlate later feedback.
-        let request = self.authenticated(&format!("doc/{id}/validate"))?;
-        match request.action(Method::Get) {
+        match self.request(&format!("doc/{id}/validate"), Method::Get, ACTION_LIMIT) {
             Ok(reply) if reply.status == 202 => Ok(json!({
                 "operation": VALIDATE, "id": id, "request_accepted": true, "pending": true,
                 "follow_up": {"operation": DETAILS, "input": {"id": id}}
@@ -129,7 +130,7 @@ impl Eds {
             .and_then(content_route)
             .ok_or(Error::InvalidResponse)?;
         // Compare the entire form including file bytes, without storing it in the preview.
-        let form = self.form_request(id, &code)?.full_form()?;
+        let form = self.full_form(&self.form_path(id, &code)?)?;
         if form.as_object().is_none_or(|o| o.is_empty()) {
             return Err(Error::InvalidResponse);
         }
@@ -152,7 +153,7 @@ impl Eds {
                 "Document changed. Review a new preview before confirming",
             ));
         }
-        match self.document_request(id)?.action(Method::Delete) {
+        match self.request(&document_path(id)?, Method::Delete, ACTION_LIMIT) {
             Ok(reply) if reply.status == 204 => {
                 Ok(json!({"operation":DELETE,"id":id,"deleted":true}))
             }
@@ -184,6 +185,7 @@ fn draft_result(result: Result<Reply, Error>) -> Result<i32, Error> {
             .ok()
             .filter(|id| *id > 0)
             .ok_or(Error::DraftUnknown),
+        Err(Error::MissingKey) => Err(Error::MissingKey),
         Err(Error::Status(409)) => Err(Error::DraftConflict),
         Err(e @ (Error::Status(400 | 401 | 403) | Error::RateLimited(_))) => Err(e),
         _ => Err(Error::DraftUnknown),
