@@ -1,6 +1,6 @@
 //! Read bounded HTTP/1.1 requests with a deadline for the entire message.
 use std::{
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, Read, Write},
     net::TcpStream,
     time::Instant,
 };
@@ -38,14 +38,15 @@ impl Write for Conn {
     }
 }
 
-/// A message's start line and headers.
-pub(super) struct Head {
-    pub(super) start: String,
-    pub(super) headers: Vec<(String, String)>,
+pub struct Request<'a> {
+    pub method: &'a str,
+    pub target: &'a str,
+    pub(super) headers: Vec<(&'a str, &'a str)>,
+    pub body: Vec<u8>,
 }
 
-impl Head {
-    pub(super) fn header(&self, name: &str) -> Option<&str> {
+impl Request<'_> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.values(name).next()
     }
 
@@ -53,14 +54,13 @@ impl Head {
         self.headers
             .iter()
             .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
-            .map(|(_, value)| value.as_str())
+            .map(|(_, value)| *value)
     }
 
-    /// Whether a comma-separated header such as Connection lists `token`.
-    pub(super) fn has_token(&self, name: &str, token: &str) -> bool {
-        self.values(name)
+    pub(super) fn should_close(&self) -> bool {
+        self.values("connection")
             .flat_map(|value| value.split(','))
-            .any(|item| item.trim().eq_ignore_ascii_case(token))
+            .any(|item| item.trim().eq_ignore_ascii_case("close"))
     }
 
     /// Requests without framing have no body.
@@ -93,14 +93,17 @@ impl Head {
 /// Reads a message head of up to `MAX_HEAD` bytes. Returns None if the peer
 /// closed the connection before sending anything. Lines must end in CRLF, as
 /// a bare LF could split headers differently here than in a proxy.
-pub(super) fn read_head(reader: &mut BufReader<Conn>) -> io::Result<Option<Head>> {
-    let mut raw = Vec::new();
+pub(super) fn read_head<'a>(
+    reader: &mut impl BufRead,
+    raw: &'a mut Vec<u8>,
+) -> io::Result<Option<Request<'a>>> {
+    raw.clear();
     while !raw.ends_with(b"\r\n\r\n") {
         let room = MAX_HEAD.saturating_sub(raw.len() as u64);
         if room == 0 {
             return Err(io::ErrorKind::FileTooLarge.into());
         }
-        if reader.by_ref().take(room).read_until(b'\n', &mut raw)? == 0 {
+        if reader.by_ref().take(room).read_until(b'\n', raw)? == 0 {
             if raw.is_empty() {
                 return Ok(None);
             }
@@ -113,29 +116,23 @@ pub(super) fn read_head(reader: &mut BufReader<Conn>) -> io::Result<Option<Head>
             raw.clear(); // An empty line before a message is allowed.
         }
     }
-    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
-    let end = raw.iter().position(|&b| b == b'\r').ok_or_else(invalid)?;
-    let start = std::str::from_utf8(&raw[..end])
-        .map_err(|_| invalid())?
-        .to_owned();
-    if !raw[end..].starts_with(b"\r\n") || start.chars().any(char::is_control) {
-        return Err(invalid());
-    }
-    let raw = &raw[end + 2..];
+    let invalid = io::ErrorKind::InvalidData;
     let mut slots = [httparse::EMPTY_HEADER; 128];
-    let Ok(httparse::Status::Complete((used, parsed))) = httparse::parse_headers(raw, &mut slots)
-    else {
-        return Err(invalid());
-    };
-    if used != raw.len() {
-        return Err(invalid());
+    let mut parsed = httparse::Request::new(&mut slots);
+    if parsed.parse(raw) != Ok(httparse::Status::Complete(raw.len())) || parsed.version != Some(1) {
+        return Err(invalid.into());
     }
-    let mut headers = Vec::with_capacity(parsed.len());
-    for field in parsed {
-        let value = std::str::from_utf8(field.value).map_err(|_| invalid())?;
-        headers.push((field.name.to_owned(), value.to_owned()));
+    let mut headers = Vec::with_capacity(parsed.headers.len());
+    for field in parsed.headers {
+        let value = std::str::from_utf8(field.value).map_err(|_| invalid)?;
+        headers.push((field.name, value));
     }
-    Ok(Some(Head { start, headers }))
+    Ok(Some(Request {
+        method: parsed.method.ok_or(invalid)?,
+        target: parsed.path.ok_or(invalid)?,
+        headers,
+        body: Vec::new(),
+    }))
 }
 
 /// Appends `size` body bytes, keeping the whole body within `MAX_BODY`.

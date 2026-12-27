@@ -34,6 +34,17 @@ fn keeps_connections_open_and_limits_requests() {
     let large = "POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n";
     assert!(exchange(large).starts_with("HTTP/1.1 413"));
     assert!(exchange("nonsense\r\n\r\n").starts_with("HTTP/1.1 400"));
+    for line in [
+        "GET / HTTP/1.0",
+        "GET / HTTP/1.1 extra",
+        "G@T / HTTP/1.1",
+        "GET /invalid path HTTP/1.1",
+    ] {
+        assert!(
+            exchange(&format!("{line}\r\n\r\n")).starts_with("HTTP/1.1 400"),
+            "{line}"
+        );
+    }
     // Ambiguous lengths could let a proxy and this server split requests differently.
     for head in [
         "Content-Length: 1\r\nContent-Length: 2",
@@ -54,9 +65,11 @@ fn keeps_connections_open_and_limits_requests() {
 
 #[test]
 fn decodes_chunks_without_consuming_the_next_request() {
-    let mut head = Head {
-        start: String::new(),
-        headers: vec![("Transfer-Encoding".into(), "Chunked".into())],
+    let mut head = Request {
+        method: "POST",
+        target: "/",
+        body: Vec::new(),
+        headers: vec![("Transfer-Encoding", "Chunked")],
     };
     let mut input = &b"2;ext=x\r\nhi\r\n1\r\n!\r\n0\r\nX-End: yes\r\n\r\nGET"[..];
     assert_eq!(head.read_body(&mut input).unwrap(), b"hi!");
@@ -74,7 +87,7 @@ fn decodes_chunks_without_consuming_the_next_request() {
         io::ErrorKind::FileTooLarge
     );
     for extra in ["Content-Length", "Transfer-Encoding"] {
-        head.headers.push((extra.into(), "0".into()));
+        head.headers.push((extra, "0"));
         assert!(head.read_body(&mut &b"0\r\n\r\n"[..]).is_err());
         head.headers.pop();
     }
