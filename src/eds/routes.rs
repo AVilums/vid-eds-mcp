@@ -54,11 +54,12 @@ impl<'a> Route<'a> {
         matches!(self, Self::Read | Self::Content(_))
     }
 
-    pub fn access(self, eds: &Eds) -> (&'static str, bool) {
+    pub fn access(self, eds: &Eds, valid: impl FnOnce() -> bool) -> (&'static str, bool) {
         match self {
-            Self::Read | Self::Content(_) => ("read", true),
+            Self::Read => ("read", true),
+            Self::Content(_) => ("read", valid()),
             Self::Unsupported => ("unsupported", false),
-            _ => ("action", self.action_enabled(eds)),
+            _ => ("action", self.action_enabled(eds) && valid()),
         }
     }
 
@@ -105,24 +106,17 @@ pub fn content_contract(code: &str, op: &Value, catalog: &Catalog) -> bool {
 
 // Only immutable Swagger data belongs in the cache. Permissions are checked per call.
 impl Catalog {
-    pub fn list_access(&self, eds: &Eds, key: &str, op: &Value) -> (&'static str, bool) {
-        let route = Route::parse(key);
-        let (kind, allowed) = route.access(eds);
-        let enabled = allowed
-            && match route {
-                Route::Read => true,
-                Route::Content(code) => content_contract(code, op, self),
-                _ => self.input_schema(key).is_ok(),
-            };
-        (kind, enabled)
+    pub fn lookup(&self, key: &str) -> Option<(&Value, Option<&Value>)> {
+        let op = self.operations.get(key)?;
+        let schema = op
+            .input_schema
+            .get_or_init(|| self.build_schema(key, &op.spec));
+        Some((&op.spec, schema.as_ref()))
     }
 
     pub fn input_schema(&self, key: &str) -> Result<&Value, Error> {
-        let operation = self.operations.get(key).ok_or(Error::Swagger)?;
-        operation
-            .input_schema
-            .get_or_init(|| self.build_schema(key, &operation.spec))
-            .as_ref()
+        self.lookup(key)
+            .and_then(|(_, schema)| schema)
             .ok_or(Error::Swagger)
     }
 

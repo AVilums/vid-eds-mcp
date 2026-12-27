@@ -145,9 +145,8 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     let mut items = Vec::with_capacity(limit);
     let mut total = 0;
     let remote = catalog.operations.iter().map(|(key, op)| {
-        let op = &op.spec;
-        let summary = op["summary"].as_str().unwrap_or_default();
-        (key.as_str(), summary, op)
+        let summary = op.spec["summary"].as_str().unwrap_or_default();
+        (key.as_str(), summary, &op.spec)
     });
     let local = LOCAL
         .iter()
@@ -160,11 +159,15 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         if total <= args.offset || items.len() == limit {
             continue;
         }
-        let (kind, enabled) = if op.is_null() {
-            ("read", true)
+        let route = if op.is_null() {
+            Route::Read
         } else {
-            catalog.list_access(eds, key, op)
+            Route::parse(key)
         };
+        let (kind, enabled) = route.access(eds, || match route {
+            Route::Content(code) => routes::content_contract(code, op, &catalog),
+            _ => catalog.input_schema(key).is_ok(),
+        });
         items.push(json!({
             "operation": key,
             "access": kind,
@@ -193,19 +196,17 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
         })));
     }
     let catalog = eds.catalog()?;
-    let op = &catalog
-        .operations
-        .get(key)
-        .ok_or(Error::InvalidInput("Unknown operation"))?
-        .spec;
+    let (op, schema) = catalog
+        .lookup(key)
+        .ok_or(Error::InvalidInput("Unknown operation"))?;
     let route = Route::parse(key);
-    let (kind, enabled) = route.access(eds);
+    let (kind, enabled) = route.access(eds, || schema.is_some());
     let mut result = json!({
         "operation": key, "access": kind, "enabled": enabled,
         "summary": op["summary"], "responses": op["responses"]
     });
     if route != Route::Unsupported {
-        let schema = catalog.input_schema(key)?;
+        let schema = schema.ok_or(Error::Swagger)?;
         routes::draft_warnings(schema, &mut result);
         result["input_schema"] = schema.clone();
     }

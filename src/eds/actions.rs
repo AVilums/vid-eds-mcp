@@ -23,12 +23,12 @@ impl Eds {
         settings.validation_enabled || settings.drafts_enabled || settings.deletion_enabled
     }
 
-    fn checked_document_id(&self, key: &str, data: &Value, enabled: bool) -> Result<i32, Error> {
+    fn checked_document_id(&self, key: &str, data: &Value) -> Result<i32, Error> {
         let id = i32::deserialize(&data["id"])
             .ok()
             .filter(|n| *n > 0 && data.as_object().is_some_and(|m| m.len() == 1))
             .ok_or(Error::InvalidInput("Expected only a positive document id"))?;
-        if enabled {
+        if Route::parse(key).action_enabled(self) {
             let catalog = self.catalog()?;
             crate::swagger::validate(catalog.input_schema(key)?, data).map_err(Error::Schema)?;
         }
@@ -55,7 +55,7 @@ impl Eds {
                 routes::draft_warnings(schema, &mut result);
             }
             Route::Validate | Route::Delete => {
-                let id = self.checked_document_id(operation, data, enabled)?;
+                let id = self.checked_document_id(operation, data)?;
                 if enabled && route == Route::Delete {
                     let (details, hash) = self.review_deletion(id)?;
                     result["summary"] = details;
@@ -98,12 +98,8 @@ impl Eds {
                 let id = draft_result(request.action(Method::Post(&body)))?;
                 Ok(json!({"operation":operation,"id":id}))
             }
-            Route::Validate => {
-                self.validate_document(self.checked_document_id(VALIDATE, data, true)?)
-            }
-            Route::Delete => {
-                self.delete_document(self.checked_document_id(DELETE, data, true)?, state)
-            }
+            Route::Validate => self.validate_document(self.checked_document_id(VALIDATE, data)?),
+            Route::Delete => self.delete_document(self.checked_document_id(DELETE, data)?, state),
             _ => Err(Error::InvalidInput("Unsupported action")),
         }
     }

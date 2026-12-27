@@ -672,7 +672,8 @@ fn cached_schemas_do_not_grant_action_access() {
         };
         let op = &catalog.operations[VALIDATE];
         assert_eq!(
-            catalog.list_access(&eds, VALIDATE, &op.spec),
+            crate::eds::Route::parse(VALIDATE)
+                .access(&eds, || catalog.input_schema(VALIDATE).is_ok()),
             ("action", enabled)
         );
         assert!(op.input_schema.get().unwrap().is_some());

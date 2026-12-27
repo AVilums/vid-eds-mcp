@@ -124,14 +124,16 @@ impl Eds {
         }
         let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
         let catalog = self.catalog()?;
-        prepare(key, catalog.input_schema(key)?, &mut input)?;
+        let Some((op, Some(schema))) = catalog.lookup(key) else {
+            return Err(Error::Swagger);
+        };
+        prepare(key, schema, &mut input)?;
         if let Route::Content(code) = kind {
             // The cached schema already verifies the form model and positive path ID.
             let id = document_id(&input)?;
             return self.authenticated(&format!("doc/{code}/{id}"))?.content();
         }
 
-        let op = &catalog.operations.get(key).ok_or(Error::Swagger)?.spec;
         let id = (key == routes::DETAILS)
             .then(|| document_id(&input))
             .transpose()?;
