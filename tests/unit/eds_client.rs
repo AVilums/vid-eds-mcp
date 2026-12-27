@@ -115,11 +115,11 @@ fn confirmed_draft_round_trip() {
         ..Eds::new(Settings::default())
     };
     let cached = || {
-        eds.draft_schemas
-            .get()
-            .into_iter()
-            .flat_map(|slots| slots.values())
-            .filter(|slot| slot.get().is_some())
+        let cache = eds.catalog.lock().unwrap();
+        cache
+            .iter()
+            .flat_map(|catalog| catalog.operations.values())
+            .filter(|op| op.draft_schema.get().is_some())
             .count()
     };
     assert_eq!(cached(), 0);

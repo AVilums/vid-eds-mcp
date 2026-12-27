@@ -27,16 +27,11 @@ fn handle<C>(tools: &Registry<C>, message: &Value) -> Option<Value> {
     if message["jsonrpc"] != "2.0" {
         return invalid();
     }
-    let Some(id) = message.get("id") else {
-        return if message["method"].is_string() {
-            None
-        } else {
-            invalid()
-        };
+    let id = match message.get("id") {
+        Some(id) if id.is_string() || id.is_i64() || id.is_u64() => id,
+        None if message["method"].is_string() => return None,
+        _ => return invalid(),
     };
-    if !(id.is_string() || id.is_i64() || id.is_u64()) {
-        return invalid();
-    }
     let Some(method) = message["method"].as_str() else {
         let is_response = message.get("result").is_some() || message.get("error").is_some();
         return (!is_response).then(|| error(id, INVALID_REQUEST, "Invalid request"));
@@ -58,12 +53,10 @@ fn handle<C>(tools: &Registry<C>, message: &Value) -> Option<Value> {
     }
     let result = match method {
         "initialize" => {
-            let requested = params["protocolVersion"].as_str().unwrap_or_default();
-            let agreed = if VERSIONS.contains(&requested) && requested < LAST_WITH_INITIALIZE {
-                requested
-            } else {
-                LAST_WITH_INITIALIZE
-            };
+            let agreed = params["protocolVersion"]
+                .as_str()
+                .filter(|v| VERSIONS.contains(v) && *v < LAST_WITH_INITIALIZE)
+                .unwrap_or(LAST_WITH_INITIALIZE);
             Ok(json!({
                 "protocolVersion": agreed,
                 "capabilities": {"tools": {}},
@@ -73,8 +66,6 @@ fn handle<C>(tools: &Registry<C>, message: &Value) -> Option<Value> {
         "server/discover" => Ok(json!({
             "supportedVersions": VERSIONS,
             "capabilities": {"tools": {}},
-            "ttlMs": 0,
-            "cacheScope": "private",
             "_meta": {"io.modelcontextprotocol/serverInfo": server_info()}
         })),
         "ping" => Ok(json!({})),
@@ -90,7 +81,7 @@ fn handle<C>(tools: &Registry<C>, message: &Value) -> Option<Value> {
             // final, and lists to say how long they may be cached.
             if method == "server/discover" || revision.is_some_and(|v| v > LAST_WITH_INITIALIZE) {
                 result["resultType"] = json!("complete");
-                if method == "tools/list" {
+                if matches!(method, "tools/list" | "server/discover") {
                     result["ttlMs"] = json!(0);
                     result["cacheScope"] = json!("private");
                 }

@@ -125,7 +125,7 @@ impl Eds {
         }
         let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
         let catalog = self.catalog()?;
-        let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
+        let op = &catalog.operations.get(key).ok_or(Error::Swagger)?.spec;
         prepare(key, op, &mut input)?;
         if let Route::Content(code) = kind {
             if !routes::content_contract(code, op, &catalog) {

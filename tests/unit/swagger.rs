@@ -22,7 +22,9 @@ fn schema() -> Value {
             "Unused":{"type":"object","properties":{}}
         }
     }).to_string().as_bytes()).unwrap();
-    routes::draft_schema(&catalog, "POST /api/doc/mmkv1").unwrap()
+    routes::draft_schema(&catalog, "POST /api/doc/mmkv1")
+        .unwrap()
+        .clone()
 }
 
 #[test]
@@ -122,6 +124,10 @@ fn dynamic_routes_require_one_versioned_segment() {
         "av01",
         "av1?x=bv1",
         "av1#bv1",
+        "av1\n",
+        "āv1",
+        "av١",
+        "1av2",
     ] {
         for key in [
             format!("POST /api/doc/{code}"),
@@ -146,6 +152,13 @@ fn dynamic_drafts_require_matching_models_and_creation_status() {
         .is_ok()
     };
     assert!(resolves(&spec));
+    let catalog = Catalog::parse(spec.to_string().as_bytes()).unwrap();
+    let key = "POST /api/doc/futurev12";
+    let first = routes::draft_schema(&catalog, key).unwrap();
+    assert!(std::ptr::eq(
+        first,
+        routes::draft_schema(&catalog, key).unwrap()
+    ));
     spec["paths"]["/api/doc/futurev12"]["post"]["responses"]["201"]["schema"]["type"] =
         json!("string");
     assert!(!resolves(&spec));

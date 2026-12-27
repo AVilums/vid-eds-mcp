@@ -17,15 +17,15 @@ const MAX_CONNECTIONS: usize = 64;
 /// Time a client gets to send each request, so slow senders cannot hold a slot.
 const REQUEST_TIME: Duration = Duration::from_secs(30);
 
-pub struct Request {
-    pub method: String,
+pub struct Request<'a> {
+    pub method: &'a str,
     /// Path and query, as sent.
-    pub target: String,
-    head: Head,
+    pub target: &'a str,
+    head: &'a Head,
     pub body: Vec<u8>,
 }
 
-impl Request {
+impl Request<'_> {
     pub fn header(&self, name: &str) -> Option<&str> {
         self.head.header(name)
     }
@@ -60,11 +60,10 @@ impl Response {
     }
 }
 
+type Handler<'a> = dyn Fn(&Request) -> Response + Sync + 'a;
+
 /// Accepts connections until the listener fails, one thread per connection.
-pub fn serve(
-    listener: TcpListener,
-    handler: &(dyn Fn(&Request) -> Response + Sync),
-) -> io::Result<()> {
+pub fn serve(listener: TcpListener, handler: &Handler<'_>) -> io::Result<()> {
     let open = AtomicUsize::new(0);
     thread::scope(|scope| {
         for stream in listener.incoming() {
@@ -94,15 +93,7 @@ pub fn serve(
     })
 }
 
-/// What a client sent next.
-enum Incoming {
-    Request(Request),
-    /// A request this server will not read, with the status to refuse it.
-    Refused(u16),
-    Closed,
-}
-
-fn connection(tcp: TcpStream, handler: &(dyn Fn(&Request) -> Response + Sync)) -> io::Result<()> {
+fn connection(tcp: TcpStream, handler: &Handler<'_>) -> io::Result<()> {
     // Send small response bodies without waiting for the header write to be acknowledged.
     tcp.set_nodelay(true)?;
     let mut reader = BufReader::new(Conn {
@@ -112,13 +103,8 @@ fn connection(tcp: TcpStream, handler: &(dyn Fn(&Request) -> Response + Sync)) -
     });
     loop {
         reader.get_mut().until = Instant::now() + REQUEST_TIME;
-        let (response, keep_alive) = match read_request(&mut reader)? {
-            Incoming::Closed => return Ok(()),
-            Incoming::Refused(status) => (Response::empty(status), false),
-            Incoming::Request(request) => {
-                let close = request.head.has_token("connection", "close");
-                (handler(&request), !close)
-            }
+        let Some((response, keep_alive)) = respond(&mut reader, handler)? else {
+            return Ok(());
         };
         // The handler may have taken a while; give the reply its own time.
         reader.get_mut().until = Instant::now() + REQUEST_TIME;
@@ -134,16 +120,20 @@ fn connection(tcp: TcpStream, handler: &(dyn Fn(&Request) -> Response + Sync)) -
     }
 }
 
-fn read_request(reader: &mut BufReader<Conn>) -> io::Result<Incoming> {
-    let refuse = |error: io::Error, too_large| match error.kind() {
-        io::ErrorKind::InvalidData => Ok(Incoming::Refused(400)),
-        io::ErrorKind::FileTooLarge => Ok(Incoming::Refused(too_large)),
+fn respond(
+    reader: &mut BufReader<Conn>,
+    handler: &Handler<'_>,
+) -> io::Result<Option<(Response, bool)>> {
+    let reject = |status| Ok(Some((Response::empty(status), false)));
+    let on_error = |error: io::Error, too_large| match error.kind() {
+        io::ErrorKind::InvalidData => reject(400),
+        io::ErrorKind::FileTooLarge => reject(too_large),
         _ => Err(error),
     };
     let head = match read_head(reader, MAX_HEAD) {
         Ok(Some(head)) => head,
-        Ok(None) => return Ok(Incoming::Closed),
-        Err(error) => return refuse(error, 431),
+        Ok(None) => return Ok(None),
+        Err(error) => return on_error(error, 431),
     };
     for name in [
         "host",
@@ -153,26 +143,29 @@ fn read_request(reader: &mut BufReader<Conn>) -> io::Result<Incoming> {
         "mcp-protocol-version",
     ] {
         if head.values(name).count() > 1 {
-            return Ok(Incoming::Refused(400));
+            return reject(400);
         }
     }
     let mut start = head.start.split(' ');
     let (Some(method), Some(target), Some("HTTP/1.1"), None) =
         (start.next(), start.next(), start.next(), start.next())
     else {
-        return Ok(Incoming::Refused(400));
+        return reject(400);
     };
-    let (method, target) = (method.to_string(), target.to_string());
     let body = match request_body(reader, &head) {
         Ok(body) => body,
-        Err(error) => return refuse(error, 413),
+        Err(error) => return on_error(error, 413),
     };
-    Ok(Incoming::Request(Request {
+    let request = Request {
         method,
         target,
-        head,
+        head: &head,
         body,
-    }))
+    };
+    Ok(Some((
+        handler(&request),
+        !head.has_token("connection", "close"),
+    )))
 }
 
 fn request_body(reader: &mut impl io::BufRead, head: &Head) -> io::Result<Vec<u8>> {

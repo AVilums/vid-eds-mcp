@@ -214,7 +214,8 @@ fn audit_read_contracts() {
         }
     }
     let mut count = 0;
-    for (key, op) in &catalog.operations {
+    for (key, operation) in &catalog.operations {
+        let op = &operation.spec;
         if !Route::parse(key).is_read() {
             continue;
         }

@@ -1,7 +1,6 @@
 use super::{Eds, Error};
 use crate::swagger::Catalog;
 use serde_json::Value;
-use std::{collections::BTreeMap, sync::OnceLock};
 
 pub(super) const VALIDATE: &str = "GET /api/doc/{id}/validate";
 pub(super) const DETAILS: &str = "GET /api/doc/{id}";
@@ -12,16 +11,10 @@ pub(super) const PAYMENTS: &str = "GET /api/reports/paymenttransactions";
 pub(super) const TAXI: &str = "GET /api/reports/taxicarriages";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct DraftRoute<'a> {
-    key: &'a str,
-    pub(super) code: &'a str,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Route<'a> {
     Read,
     Content(&'a str),
-    Draft(DraftRoute<'a>),
+    Draft(&'a str),
     Validate,
     Delete,
     Unsupported,
@@ -47,7 +40,7 @@ impl<'a> Route<'a> {
             | "GET /api/reports/employeeworkperiods"
             | "GET /api/reports/taxbooks" => Self::Read,
             _ => match key.split_once(" /api/doc/") {
-                Some(("POST", code)) if versioned(code) => Self::Draft(DraftRoute { key, code }),
+                Some(("POST", code)) if versioned(code) => Self::Draft(code),
                 Some(("GET", path)) => path
                     .strip_suffix("/{id}")
                     .filter(|code| versioned(code))
@@ -67,7 +60,7 @@ impl<'a> Route<'a> {
             Self::Delete => (DELETE, "204"),
             _ => return Err(Error::Swagger),
         };
-        let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
+        let op = &catalog.operations.get(key).ok_or(Error::Swagger)?.spec;
         if !op["responses"][success].is_object() || !has_document_id(op) {
             return Err(Error::Swagger);
         }
@@ -84,22 +77,13 @@ impl<'a> Route<'a> {
     }
 }
 
-pub const UNRESOLVED_WARNING: &str = "Swagger omits definitions for required fields. Review unresolved_required before confirming. VID may reject this draft.";
-
-type SchemaSlot = OnceLock<Result<Value, Error>>;
-pub(super) type DraftSchemas = OnceLock<BTreeMap<String, SchemaSlot>>;
+const UNRESOLVED_WARNING: &str = "Swagger omits definitions for required fields. Review unresolved_required before confirming. VID may reject this draft.";
 
 pub(super) fn versioned(code: &str) -> bool {
-    let Some((form, revision)) = code.rsplit_once('v') else {
-        return false;
-    };
-    form.starts_with(|c: char| c.is_ascii_lowercase())
-        && form
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-        && !revision.is_empty()
-        && !revision.starts_with('0')
-        && revision.bytes().all(|b| b.is_ascii_digit())
+    static CODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\A[a-z][a-z0-9]*v[1-9][0-9]*\z").expect("valid VID form pattern")
+    });
+    CODE.is_match(code)
 }
 
 fn model_matches(code: &str, reference: &Value) -> bool {
@@ -124,63 +108,45 @@ pub fn content_contract(code: &str, op: &Value, catalog: &Catalog) -> bool {
     has_document_id(op) && model_matches(code, model) && catalog.object_model(model)
 }
 
-#[cfg(test)]
-pub fn draft_schema(catalog: &Catalog, key: &str) -> Result<Value, Error> {
-    let Route::Draft(draft) = Route::parse(key) else {
-        return Err(Error::InvalidInput("Draft route not approved"));
-    };
-    draft.resolve(catalog)
-}
-
-impl DraftRoute<'_> {
-    fn resolve(self, catalog: &Catalog) -> Result<Value, Error> {
-        let op = catalog.operations.get(self.key).ok_or(Error::Swagger)?;
-        if !model_matches(self.code, &op["parameters"][0]["schema"]["$ref"])
-            || op["responses"]["201"]["schema"]["type"] != "integer"
-        {
-            return Err(Error::Swagger);
-        }
-        catalog
-            .body_schema(op, |key| {
+pub fn draft_schema<'a>(catalog: &'a Catalog, key: &str) -> Result<&'a Value, Error> {
+    let operation = catalog.operations.get(key).ok_or(Error::Swagger)?;
+    operation
+        .draft_schema
+        .get_or_init(|| {
+            let Route::Draft(code) = Route::parse(key) else {
+                return None;
+            };
+            let op = &operation.spec;
+            if !model_matches(code, &op["parameters"][0]["schema"]["$ref"])
+                || op["responses"]["201"]["schema"]["type"] != "integer"
+            {
+                return None;
+            }
+            catalog.body_schema(op, |key| {
                 matches!(key, "NmrKods" | "Id" | "UID" | "InformacijaPielasita")
                     || key.starts_with("Precizej")
             })
-            .ok_or(Error::Swagger)
-    }
+        })
+        .as_ref()
+        .ok_or(Error::Swagger)
 }
 
-impl Eds {
-    pub fn draft_schema(&self, draft: DraftRoute<'_>, catalog: &Catalog) -> Result<&Value, Error> {
-        self.draft_schemas
-            .get_or_init(|| {
-                catalog
-                    .operations
-                    .keys()
-                    .filter_map(|key| match Route::parse(key) {
-                        Route::Draft(d) => Some((d.code.to_owned(), OnceLock::new())),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .get(draft.code)
-            .ok_or(Error::Swagger)?
-            .get_or_init(|| draft.resolve(catalog))
-            .as_ref()
-            .map_err(Clone::clone)
+pub(super) fn check_draft<'a>(
+    catalog: &'a Catalog,
+    key: &str,
+    data: &Value,
+) -> Result<&'a Value, Error> {
+    let schema = draft_schema(catalog, key)?;
+    if data.as_object().is_none_or(|m| m.is_empty()) {
+        return Err(Error::InvalidInput("Expected a nonempty declaration"));
     }
+    crate::swagger::validate(schema, data).map_err(Error::Schema)?;
+    Ok(schema)
+}
 
-    pub(super) fn check_draft(
-        &self,
-        draft: DraftRoute<'_>,
-        data: &Value,
-    ) -> Result<&[Value], Error> {
-        let schema = self.draft_schema(draft, self.catalog()?.as_ref())?;
-        if data.as_object().is_none_or(|m| m.is_empty()) {
-            return Err(Error::InvalidInput("Expected a nonempty declaration"));
-        }
-        crate::swagger::validate(schema, data).map_err(Error::Schema)?;
-        Ok(schema["x-unresolved-required"]
-            .as_array()
-            .map_or(&[], Vec::as_slice))
+pub fn draft_warnings(schema: &Value, result: &mut Value) {
+    if let Some(fields) = schema.get("x-unresolved-required") {
+        result["warning"] = Value::from(UNRESOLVED_WARNING);
+        result["unresolved_required"] = fields.clone();
     }
 }

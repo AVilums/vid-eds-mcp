@@ -39,36 +39,37 @@ impl Eds {
     pub fn preview_action(&self, operation: &str, data: &Value) -> Result<Value, Error> {
         let route = Route::parse(operation);
         let enabled = route.action_enabled(self);
-        let (summary, unresolved, state): (_, &[Value], _) = match route {
-            Route::Draft(draft) => (json!({}), self.check_draft(draft, data)?, None),
+        let mut result = json!({
+            "operation":operation,
+            "enabled":enabled,
+            "preview_id":null,
+            "summary":{},
+            "unresolved_required":[],
+            "field_count":data.as_object().map(|m|m.len()),
+            "expires_in_seconds":PREVIEW_TTL.as_secs()
+        });
+        let mut state = None;
+        match route {
+            Route::Draft(_) => {
+                let catalog = self.catalog()?;
+                let schema = routes::check_draft(&catalog, operation, data)?;
+                routes::draft_warnings(schema, &mut result);
+            }
             Route::Validate | Route::Delete => {
                 let id = self.checked_document_id(route, data)?;
                 if enabled && route == Route::Delete {
                     let (details, hash) = self.review_deletion(id)?;
-                    (details, &[], Some(hash))
+                    result["summary"] = details;
+                    state = Some(hash);
                 } else {
-                    (json!({"id":id}), &[], None)
+                    result["summary"] = json!({"id":id});
                 }
             }
             _ => return Err(Error::InvalidInput("Unsupported action")),
-        };
-        let id = if enabled {
+        }
+        if enabled {
             let hash = binding(operation, &data.to_string());
-            Some(self.previews.issue(hash, state)?)
-        } else {
-            None
-        };
-        let mut result = json!({
-            "operation":operation,
-            "enabled":enabled,
-            "preview_id":id,
-            "summary":summary,
-            "unresolved_required":unresolved,
-            "field_count":data.as_object().map(|m|m.len()),
-            "expires_in_seconds":PREVIEW_TTL.as_secs()
-        });
-        if !unresolved.is_empty() {
-            result["warning"] = json!(routes::UNRESOLVED_WARNING);
+            result["preview_id"] = Value::String(self.previews.issue(hash, state)?);
         }
         Ok(result)
     }
@@ -92,9 +93,9 @@ impl Eds {
         let body = data.to_string();
         let state = self.previews.consume(id, binding(operation, &body))?;
         match route {
-            Route::Draft(draft) => {
-                self.check_draft(draft, data)?;
-                let request = self.authenticated(&format!("doc/{}", draft.code))?;
+            Route::Draft(code) => {
+                routes::check_draft(self.catalog()?.as_ref(), operation, data)?;
+                let request = self.authenticated(&format!("doc/{code}"))?;
                 let id = draft_result(request.action(Method::Post(&body)))?;
                 Ok(json!({"operation":operation,"id":id}))
             }
@@ -280,7 +281,7 @@ impl Eds {
         if !catalog
             .operations
             .get(&key)
-            .is_some_and(|op| routes::content_contract(&code, op, &catalog))
+            .is_some_and(|op| routes::content_contract(&code, &op.spec, &catalog))
         {
             return Err(Error::Swagger);
         }

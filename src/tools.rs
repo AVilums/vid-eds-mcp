@@ -144,6 +144,7 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     let mut items = Vec::with_capacity(limit);
     let mut total = 0;
     let remote = catalog.operations.iter().map(|(key, op)| {
+        let op = &op.spec;
         let summary = op["summary"].as_str().unwrap_or_default();
         (key.as_str(), summary, Route::parse(key), op)
     });
@@ -163,7 +164,7 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
             && match route {
                 Route::Read => true,
                 Route::Content(code) => routes::content_contract(code, op, &catalog),
-                Route::Draft(draft) => eds.draft_schema(draft, &catalog).is_ok(),
+                Route::Draft(_) => routes::draft_schema(&catalog, key).is_ok(),
                 Route::Unsupported => false,
                 _ => route.document_action_schema(&catalog).is_ok(),
             };
@@ -197,31 +198,28 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
     let route = Route::parse(key);
     let (kind, enabled) = access(eds, route);
     let catalog = eds.catalog()?;
-    let op = catalog
+    let op = &catalog
         .operations
         .get(key)
-        .ok_or(Error::InvalidInput("Unknown operation"))?;
+        .ok_or(Error::InvalidInput("Unknown operation"))?
+        .spec;
     let mut result = json!({
         "operation": key, "access": kind, "enabled": enabled,
         "summary": op["summary"], "responses": op["responses"]
     });
-    if let Route::Draft(draft) = route {
-        let schema = eds.draft_schema(draft, &catalog)?;
-        if let Some(fields) = schema.get("x-unresolved-required") {
-            result["warning"] = json!(routes::UNRESOLVED_WARNING);
-            result["unresolved_required"] = fields.clone();
+    result["input_schema"] = match route {
+        Route::Unsupported => return Ok(mcp::json_result(result)),
+        Route::Draft(_) => {
+            let schema = routes::draft_schema(&catalog, key)?;
+            routes::draft_warnings(schema, &mut result);
+            schema.clone()
         }
-        result["input_schema"] = schema.clone();
-    } else if route.is_read() {
-        if let Route::Content(code) = route
-            && !routes::content_contract(code, op, &catalog)
-        {
+        Route::Content(code) if !routes::content_contract(code, op, &catalog) => {
             return Err(Error::Swagger);
         }
-        result["input_schema"] = queries::schema(key, op)?;
-    } else if route != Route::Unsupported {
-        result["input_schema"] = route.document_action_schema(&catalog)?;
-    }
+        Route::Read | Route::Content(_) => queries::schema(key, op)?,
+        Route::Validate | Route::Delete => route.document_action_schema(&catalog)?,
+    };
     Ok(mcp::json_result(result))
 }
 

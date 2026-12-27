@@ -13,8 +13,6 @@ use std::sync::{Arc, Mutex};
 
 pub struct Eds {
     catalog: Mutex<Option<Arc<Catalog>>>,
-    // The catalog is immutable for the lifetime of this client.
-    draft_schemas: routes::DraftSchemas,
     previews: actions::Previews,
     http: Client,
     settings: Settings,
@@ -24,7 +22,6 @@ impl Eds {
     pub fn new(settings: Settings) -> Self {
         Self {
             catalog: Mutex::default(),
-            draft_schemas: Default::default(),
             previews: actions::Previews::default(),
             http: Client::new("eds.vid.gov.lv"),
             settings,

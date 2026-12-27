@@ -1,12 +1,17 @@
 //! Swagger 2 discovery. The application owns the origin and execution policy.
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 pub mod read;
 mod schema;
 
+pub struct Operation {
+    pub spec: Value,
+    pub draft_schema: OnceLock<Option<Value>>,
+}
+
 pub struct Catalog {
-    pub operations: BTreeMap<String, Value>,
+    pub operations: BTreeMap<String, Operation>,
     definitions: Value,
 }
 
@@ -29,7 +34,14 @@ impl Catalog {
                     if !op.is_object() {
                         return None;
                     }
-                    operations.insert(format!("{} {path}", method.to_ascii_uppercase()), op.take());
+                    let key = format!("{} {path}", method.to_ascii_uppercase());
+                    operations.insert(
+                        key,
+                        Operation {
+                            spec: op.take(),
+                            draft_schema: OnceLock::new(),
+                        },
+                    );
                 }
             }
         }
