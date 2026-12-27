@@ -1,7 +1,7 @@
 //! The server side: one thread per connection, strict parsing, and a
 //! deadline for each request.
 
-use super::{Conn, Head, read_head};
+use super::request::{Conn, Head, read_head};
 use std::{
     fmt::Write as _,
     io::{self, BufReader, Write},
@@ -11,8 +11,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_HEAD: u64 = 16 * 1024;
-const MAX_BODY: usize = 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 /// Time a client gets to send each request, so slow senders cannot hold a slot.
 const REQUEST_TIME: Duration = Duration::from_secs(30);
@@ -98,7 +96,6 @@ fn connection(tcp: TcpStream, handler: &Handler<'_>) -> io::Result<()> {
     tcp.set_nodelay(true)?;
     let mut reader = BufReader::new(Conn {
         tcp,
-        tls: None,
         until: Instant::now(),
     });
     loop {
@@ -130,7 +127,7 @@ fn respond(
         io::ErrorKind::FileTooLarge => reject(too_large),
         _ => Err(error),
     };
-    let head = match read_head(reader, MAX_HEAD) {
+    let head = match read_head(reader) {
         Ok(Some(head)) => head,
         Ok(None) => return Ok(None),
         Err(error) => return on_error(error, 431),
@@ -152,7 +149,7 @@ fn respond(
     else {
         return reject(400);
     };
-    let body = match request_body(reader, &head) {
+    let body = match head.read_body(reader) {
         Ok(body) => body,
         Err(error) => return on_error(error, 413),
     };
@@ -166,10 +163,6 @@ fn respond(
         handler(&request),
         !head.has_token("connection", "close"),
     )))
-}
-
-fn request_body(reader: &mut impl io::BufRead, head: &Head) -> io::Result<Vec<u8>> {
-    Ok(head.read_framed(reader, MAX_BODY)?.unwrap_or_default())
 }
 
 fn write_response(stream: &mut Conn, response: &Response, keep_alive: bool) -> io::Result<()> {

@@ -1,86 +1,121 @@
 use super::*;
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{SocketAddr, TcpListener},
+};
+
+impl Client {
+    pub(crate) fn loopback(addr: SocketAddr) -> Self {
+        Self::at(format!("http://{addr}"))
+    }
+}
+
+fn exchange(
+    path: &str,
+    key: Option<&str>,
+    method: Method<'_>,
+    wire: &str,
+) -> (io::Result<Reply>, String, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = Client::loopback(listener.local_addr().unwrap());
+    std::thread::scope(|scope| {
+        let request = scope.spawn(|| client.send(path, key, method, 3));
+        let (peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut reader = BufReader::new(peer);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+        }
+        let headers = headers.to_ascii_lowercase();
+        let len = headers
+            .lines()
+            .find_map(|s| s.strip_prefix("content-length: "))
+            .map(|n| n.parse().unwrap())
+            .unwrap_or(0);
+        let mut body = vec![0; len];
+        reader.read_exact(&mut body).unwrap();
+        write!(reader.get_mut(), "HTTP/1.1 {wire}").unwrap();
+        reader
+            .get_mut()
+            .shutdown(std::net::Shutdown::Write)
+            .unwrap();
+        (
+            request.join().unwrap(),
+            headers,
+            String::from_utf8(body).unwrap(),
+        )
+    })
+}
 
 #[test]
 fn separates_public_and_authenticated_requests() {
-    let client = Client::new("eds.vid.gov.lv");
-    let public = client
-        .request("/api/help/docs/default", None, Method::Get)
-        .unwrap();
-    assert!(!public.contains("authorization:"));
-    let private = client
-        .request("/api/doc/states", Some("dummy"), Method::Get)
-        .unwrap();
-    assert!(private.starts_with("GET /api/doc/states HTTP/1.1\r\nhost: eds.vid.gov.lv\r\n"));
-    assert!(private.ends_with("authorization: Bearer dummy\r\n\r\n"));
+    let (reply, headers, _) = exchange(
+        "/api/help/docs/default",
+        None,
+        Method::Get,
+        "200 OK\r\nContent-Length: 0\r\n\r\n",
+    );
+    reply.unwrap();
+    assert!(headers.starts_with("get /api/help/docs/default http/1.1\r\n"));
+    assert!(!headers.contains("authorization:"));
+    let client = Client::new();
+    assert_eq!(client.origin, "https://eds.vid.gov.lv");
     assert!(
         client
-            .request("/api/doc", Some("invalid\nkey"), Method::Get)
+            .send("/api/doc", Some("invalid\nkey"), Method::Get, 3)
             .is_err()
     );
-    assert!(client.request("/api/doc\r\n", None, Method::Get).is_err());
+    assert!(client.send("/api/doc\r\n", None, Method::Get, 3).is_err());
 }
 
 #[test]
 fn post_frames_json_by_byte_length() {
     let body = r#"{"name":"Ā"}"#;
-    let request = Client::new("eds.vid.gov.lv")
-        .request("/api/doc/mnv6", Some("dummy"), Method::Post(body))
-        .unwrap();
-    assert!(request.starts_with("POST /api/doc/mnv6 HTTP/1.1\r\n"));
-    assert!(request.ends_with(&format!("authorization: Bearer dummy\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",body.len())));
+    let (reply, headers, payload) = exchange(
+        "/api/doc/mnv6",
+        Some("dummy"),
+        Method::Post(body),
+        "201 Created\r\nContent-Length: 1\r\n\r\n1",
+    );
+    assert_eq!(reply.unwrap().status, 201);
+    assert!(headers.starts_with("post /api/doc/mnv6 http/1.1\r\n"));
+    assert!(headers.contains("authorization: bearer dummy\r\n"));
+    assert!(headers.contains("content-type: application/json\r\n"));
+    assert_eq!(payload, body);
 }
 
-impl Client {
-    pub(crate) fn loopback(tcp: TcpStream) -> Self {
-        let client = Self::new("test.invalid");
-        let now = Instant::now();
-        let conn = Conn {
-            tcp,
-            tls: None,
-            until: now,
-        };
-        client
-            .idle
-            .lock()
-            .unwrap()
-            .push((now, BufReader::new(conn)));
-        client
+#[test]
+fn does_not_follow_redirects_for_actions() {
+    for method in [Method::Get, Method::Post("{}"), Method::Delete] {
+        let (reply, _, _) = exchange(
+            "/api/doc/1/validate",
+            Some("dummy"),
+            method,
+            "307 Temporary Redirect\r\nLocation: /other\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert_eq!(reply.unwrap().status, 307);
     }
 }
 
 #[test]
-fn response_framing_distinguishes_empty_from_close_delimited() {
-    fn response(headers_and_body: &str) -> io::Result<(Reply, bool)> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-        let tcp = TcpStream::connect(listener.local_addr()?)?;
-        let (mut peer, _) = listener.accept()?;
-        write!(peer, "HTTP/1.1 {headers_and_body}")?;
-        peer.shutdown(std::net::Shutdown::Write)?;
-        let until = Instant::now() + Duration::from_secs(2);
-        let mut conn = BufReader::new(Conn {
-            tcp,
-            tls: None,
-            until,
-        });
-        exchange(&mut conn, until, "", 3)
-    }
-
-    for (wire, expected, reusable) in [
-        ("200 OK\r\n\r\nabc", "abc", false),
-        ("200 OK\r\nContent-Length: 0\r\n\r\n", "", true),
-        ("204 No Content\r\n\r\n", "", true),
-        ("304 Not Modified\r\nContent-Length: 30\r\n\r\n", "", true),
+fn bounded_responses_with_different_framing() {
+    let response = |wire: &str| exchange("/api/doc", None, Method::Get, wire).0;
+    for (wire, expected) in [
+        ("200 OK\r\n\r\nabc", "abc"),
+        ("200 OK\r\nContent-Length: 0\r\n\r\n", ""),
+        ("204 No Content\r\n\r\n", ""),
+        ("304 Not Modified\r\nContent-Length: 30\r\n\r\n", ""),
         (
             "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n",
             "abc",
-            true,
         ),
     ] {
-        let (reply, keep) = response(wire).unwrap();
+        let reply = response(wire).unwrap();
         assert_eq!(reply.body, expected.as_bytes());
-        assert_eq!(keep, reusable);
     }
     for wire in [
+        "200 OK\r\nContent-Length: 3\r\n\r\nab",
         "200 OK\r\n\r\nabcd",
         "200 OK\r\nContent-Length: 4\r\n\r\nabcd",
         "200 OK\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",

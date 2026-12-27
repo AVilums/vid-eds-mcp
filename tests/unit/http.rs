@@ -59,7 +59,7 @@ fn decodes_chunks_without_consuming_the_next_request() {
         headers: vec![("Transfer-Encoding".into(), "Chunked".into())],
     };
     let mut input = &b"2;ext=x\r\nhi\r\n1\r\n!\r\n0\r\nX-End: yes\r\n\r\nGET"[..];
-    assert_eq!(request_body(&mut input, &head).unwrap(), b"hi!");
+    assert_eq!(head.read_body(&mut input).unwrap(), b"hi!");
     assert_eq!(input, b"GET");
     for bad in [
         "+2\r\nhi\r\n0\r\n\r\n",
@@ -67,17 +67,15 @@ fn decodes_chunks_without_consuming_the_next_request() {
         "0\n\n",
         "1\r\n",
     ] {
-        assert!(request_body(&mut bad.as_bytes(), &head).is_err());
+        assert!(head.read_body(&mut bad.as_bytes()).is_err());
     }
     assert_eq!(
-        request_body(&mut &b"100001\r\n"[..], &head)
-            .unwrap_err()
-            .kind(),
+        head.read_body(&mut &b"100001\r\n"[..]).unwrap_err().kind(),
         io::ErrorKind::FileTooLarge
     );
     for extra in ["Content-Length", "Transfer-Encoding"] {
         head.headers.push((extra.into(), "0".into()));
-        assert!(request_body(&mut &b"0\r\n\r\n"[..], &head).is_err());
+        assert!(head.read_body(&mut &b"0\r\n\r\n"[..]).is_err());
         head.headers.pop();
     }
 }

@@ -15,12 +15,13 @@ struct Peer(BufReader<TcpStream>);
 
 fn loopback(script: impl FnOnce(Peer) + Send + 'static) -> (Client, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let (peer, _) = listener.accept().unwrap();
-    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let server = std::thread::spawn(move || script(Peer(BufReader::new(peer))));
-    (Client::loopback(tcp), server)
+    let client = Client::loopback(listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        script(Peer(BufReader::new(peer)))
+    });
+    (client, server)
 }
 
 impl Peer {

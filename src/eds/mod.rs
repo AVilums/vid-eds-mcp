@@ -26,7 +26,7 @@ impl Eds {
         Self {
             catalog: Mutex::default(),
             previews: previews::Previews::default(),
-            http: Client::new("eds.vid.gov.lv"),
+            http: Client::new(),
             settings,
         }
     }

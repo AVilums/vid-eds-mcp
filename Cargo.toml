@@ -12,7 +12,7 @@ homepage = "https://github.com/AVilums/vid-eds-mcp#readme"
 repository = "https://github.com/AVilums/vid-eds-mcp"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 dotenvy = "0.15"
 httparse = "1"
@@ -24,7 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 serde_urlencoded = "0.7"
 subtle = "2"
-webpki-roots = "1"
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [profile.release]
 strip = true
