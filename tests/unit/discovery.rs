@@ -20,3 +20,10 @@ fn discovery_combines_terms_across_native_fields() {
         .unwrap();
     assert!(matches_query("pielikumi", key, summary, &Value::Null));
 }
+
+#[test]
+fn tool_schemas_are_reused() {
+    for tool in TOOLS {
+        assert!(std::ptr::eq((tool.schema)(), (tool.schema)()));
+    }
+}

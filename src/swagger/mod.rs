@@ -7,7 +7,7 @@ mod schema;
 
 pub struct Operation {
     pub spec: Value,
-    pub draft_schema: OnceLock<Option<Value>>,
+    pub input_schema: OnceLock<Option<Value>>,
 }
 
 pub struct Catalog {
@@ -39,7 +39,7 @@ impl Catalog {
                         key,
                         Operation {
                             spec: op.take(),
-                            draft_schema: OnceLock::new(),
+                            input_schema: OnceLock::new(),
                         },
                     );
                 }

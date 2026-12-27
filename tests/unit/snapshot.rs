@@ -31,10 +31,8 @@ fn audit_snapshot() {
         ]
     );
     for key in [VALIDATE, DELETE] {
-        let schema = crate::eds::Route::parse(key)
-            .document_action_schema(&catalog)
-            .unwrap();
-        crate::swagger::validate(&schema, &json!({"id":42})).unwrap();
+        let schema = catalog.input_schema(key).unwrap();
+        crate::swagger::validate(schema, &json!({"id":42})).unwrap();
     }
     *eds.catalog.lock().unwrap() = Some(catalog.clone());
     let mut total = 0;
@@ -44,7 +42,8 @@ fn audit_snapshot() {
         .keys()
         .filter(|op| op.starts_with("POST /api/doc/"))
     {
-        let schema = crate::eds::routes::draft_schema(&catalog, op)
+        let schema = catalog
+            .input_schema(op)
             .unwrap_or_else(|_| panic!("unsupported schema {op}"));
         let root = &schema["definitions"][schema["$ref"]
             .as_str()

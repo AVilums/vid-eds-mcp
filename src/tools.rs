@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    eds::{Attachment, Eds, Error, Route, queries, routes},
+    eds::{Attachment, Eds, Error, Route, routes},
     mcp::{self, Access, Registry, Tool},
 };
 use schemars::JsonSchema;
@@ -54,13 +54,22 @@ struct Confirm {
     confirm: bool,
 }
 
+// One immutable schema per declaration, independent of server settings.
+macro_rules! tool_schema {
+    ($ty:ty) => {{
+        static SCHEMA: std::sync::LazyLock<Value> =
+            std::sync::LazyLock::new(|| json!(schemars::schema_for!($ty)));
+        &*SCHEMA
+    }};
+}
+
 macro_rules! operation {
     ($access:expr,$name:ident,$ty:ty,$desc:literal) => {
         Tool {
             access: $access,
             name: stringify!($name),
             description: $desc,
-            schema: || schemars::schema_for!($ty),
+            schema: || tool_schema!($ty),
             run: |eds, args| {
                 let input = <$ty>::deserialize(args)
                     .map_err(|_| "Arguments do not match the tool schema")?;
@@ -118,14 +127,6 @@ const LOCAL: &[(&str, &str)] = &[
     ),
 ];
 
-fn access(eds: &Eds, route: Route<'_>) -> (&'static str, bool) {
-    match route {
-        Route::Read | Route::Content(_) => ("read", true),
-        Route::Unsupported => ("unsupported", false),
-        _ => ("action", route.action_enabled(eds)),
-    }
-}
-
 fn matches_query(query: &str, key: &str, summary: &str, op: &Value) -> bool {
     let fields =
         [key, summary, op["operationId"].as_str().unwrap_or_default()].map(str::to_lowercase);
@@ -146,12 +147,12 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     let remote = catalog.operations.iter().map(|(key, op)| {
         let op = &op.spec;
         let summary = op["summary"].as_str().unwrap_or_default();
-        (key.as_str(), summary, Route::parse(key), op)
+        (key.as_str(), summary, op)
     });
     let local = LOCAL
         .iter()
-        .map(|&(key, summary)| (key, summary, Route::Read, &Value::Null));
-    for (key, summary, route, op) in remote.chain(local) {
+        .map(|&(key, summary)| (key, summary, &Value::Null));
+    for (key, summary, op) in remote.chain(local) {
         if !query.is_empty() && !matches_query(&query, key, summary, op) {
             continue;
         }
@@ -159,15 +160,11 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         if total <= args.offset || items.len() == limit {
             continue;
         }
-        let (kind, allowed) = access(eds, route);
-        let enabled = allowed
-            && match route {
-                Route::Read => true,
-                Route::Content(code) => routes::content_contract(code, op, &catalog),
-                Route::Draft(_) => routes::draft_schema(&catalog, key).is_ok(),
-                Route::Unsupported => false,
-                _ => route.document_action_schema(&catalog).is_ok(),
-            };
+        let (kind, enabled) = if op.is_null() {
+            ("read", true)
+        } else {
+            catalog.list_access(eds, key, op)
+        };
         items.push(json!({
             "operation": key,
             "access": kind,
@@ -186,40 +183,32 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
     let key = &args.operation;
     if let Some((_, description)) = LOCAL.iter().find(|(name, _)| name == key) {
         let schema = if key == "local/attachment" {
-            schemars::schema_for!(GetAttachment)
+            tool_schema!(GetAttachment)
         } else {
-            schemars::schema_for!(GetDocument)
+            tool_schema!(GetDocument)
         };
         return Ok(mcp::json_result(json!({
             "operation":key, "access":"read", "enabled":true,
             "description":description, "input_schema":schema
         })));
     }
-    let route = Route::parse(key);
-    let (kind, enabled) = access(eds, route);
     let catalog = eds.catalog()?;
     let op = &catalog
         .operations
         .get(key)
         .ok_or(Error::InvalidInput("Unknown operation"))?
         .spec;
+    let route = Route::parse(key);
+    let (kind, enabled) = route.access(eds);
     let mut result = json!({
         "operation": key, "access": kind, "enabled": enabled,
         "summary": op["summary"], "responses": op["responses"]
     });
-    result["input_schema"] = match route {
-        Route::Unsupported => return Ok(mcp::json_result(result)),
-        Route::Draft(_) => {
-            let schema = routes::draft_schema(&catalog, key)?;
-            routes::draft_warnings(schema, &mut result);
-            schema.clone()
-        }
-        Route::Content(code) if !routes::content_contract(code, op, &catalog) => {
-            return Err(Error::Swagger);
-        }
-        Route::Read | Route::Content(_) => queries::schema(key, op)?,
-        Route::Validate | Route::Delete => route.document_action_schema(&catalog)?,
-    };
+    if route != Route::Unsupported {
+        let schema = catalog.input_schema(key)?;
+        routes::draft_warnings(schema, &mut result);
+        result["input_schema"] = schema.clone();
+    }
     Ok(mcp::json_result(result))
 }
 

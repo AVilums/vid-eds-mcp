@@ -2,7 +2,7 @@ mod actions;
 mod attachments;
 mod client;
 mod documents;
-pub mod queries;
+mod queries;
 pub mod routes;
 
 pub use attachments::Attachment;

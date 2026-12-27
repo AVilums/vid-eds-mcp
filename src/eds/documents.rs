@@ -66,7 +66,7 @@ impl Eds {
 
     pub(super) fn form_request(&self, id: i32, code: &str) -> Result<EdsRequest<'_>, Error> {
         validate_document_id(id)?;
-        // Every form download, including local helpers and deletion review, needs a matching model.
+        // Local helpers and deletion derive the route from VID metadata.
         let catalog = self.catalog()?;
         let key = format!("GET /api/doc/{code}/{{id}}");
         let op = catalog.operations.get(&key).ok_or(Error::Swagger)?;

@@ -54,17 +54,12 @@ impl<'a> Route<'a> {
         matches!(self, Self::Read | Self::Content(_))
     }
 
-    pub fn document_action_schema(self, catalog: &Catalog) -> Result<Value, Error> {
-        let (key, success) = match self {
-            Self::Validate => (VALIDATE, "202"),
-            Self::Delete => (DELETE, "204"),
-            _ => return Err(Error::Swagger),
-        };
-        let op = &catalog.operations.get(key).ok_or(Error::Swagger)?.spec;
-        if !op["responses"][success].is_object() || !has_document_id(op) {
-            return Err(Error::Swagger);
+    pub fn access(self, eds: &Eds) -> (&'static str, bool) {
+        match self {
+            Self::Read | Self::Content(_) => ("read", true),
+            Self::Unsupported => ("unsupported", false),
+            _ => ("action", self.action_enabled(eds)),
         }
-        super::queries::schema(key, op)
     }
 
     pub fn action_enabled(self, eds: &Eds) -> bool {
@@ -108,40 +103,59 @@ pub fn content_contract(code: &str, op: &Value, catalog: &Catalog) -> bool {
     has_document_id(op) && model_matches(code, model) && catalog.object_model(model)
 }
 
-pub fn draft_schema<'a>(catalog: &'a Catalog, key: &str) -> Result<&'a Value, Error> {
-    let operation = catalog.operations.get(key).ok_or(Error::Swagger)?;
-    operation
-        .draft_schema
-        .get_or_init(|| {
-            let Route::Draft(code) = Route::parse(key) else {
-                return None;
+// Only immutable Swagger data belongs in the cache. Permissions are checked per call.
+impl Catalog {
+    pub fn list_access(&self, eds: &Eds, key: &str, op: &Value) -> (&'static str, bool) {
+        let route = Route::parse(key);
+        let (kind, allowed) = route.access(eds);
+        let enabled = allowed
+            && match route {
+                Route::Read => true,
+                Route::Content(code) => content_contract(code, op, self),
+                _ => self.input_schema(key).is_ok(),
             };
-            let op = &operation.spec;
-            if !model_matches(code, &op["parameters"][0]["schema"]["$ref"])
-                || op["responses"]["201"]["schema"]["type"] != "integer"
-            {
-                return None;
-            }
-            catalog.body_schema(op, |key| {
-                matches!(key, "NmrKods" | "Id" | "UID" | "InformacijaPielasita")
-                    || key.starts_with("Precizej")
-            })
-        })
-        .as_ref()
-        .ok_or(Error::Swagger)
-}
-
-pub(super) fn check_draft<'a>(
-    catalog: &'a Catalog,
-    key: &str,
-    data: &Value,
-) -> Result<&'a Value, Error> {
-    let schema = draft_schema(catalog, key)?;
-    if data.as_object().is_none_or(|m| m.is_empty()) {
-        return Err(Error::InvalidInput("Expected a nonempty declaration"));
+        (kind, enabled)
     }
-    crate::swagger::validate(schema, data).map_err(Error::Schema)?;
-    Ok(schema)
+
+    pub fn input_schema(&self, key: &str) -> Result<&Value, Error> {
+        let operation = self.operations.get(key).ok_or(Error::Swagger)?;
+        operation
+            .input_schema
+            .get_or_init(|| self.build_schema(key, &operation.spec))
+            .as_ref()
+            .ok_or(Error::Swagger)
+    }
+
+    fn build_schema(&self, key: &str, op: &Value) -> Option<Value> {
+        match Route::parse(key) {
+            Route::Draft(code) => {
+                if !model_matches(code, &op["parameters"][0]["schema"]["$ref"])
+                    || op["responses"]["201"]["schema"]["type"] != "integer"
+                {
+                    return None;
+                }
+                return self.body_schema(op, |key| {
+                    matches!(key, "NmrKods" | "Id" | "UID" | "InformacijaPielasita")
+                        || key.starts_with("Precizej")
+                });
+            }
+            Route::Read => {}
+            Route::Content(code) if content_contract(code, op, self) => {}
+            Route::Validate if has_document_id(op) && op["responses"]["202"].is_object() => {}
+            Route::Delete if has_document_id(op) && op["responses"]["204"].is_object() => {}
+            _ => return None,
+        }
+        super::queries::schema(key, op).ok()
+    }
+
+    pub(super) fn check_draft(&self, key: &str, data: &Value) -> Result<&Value, Error> {
+        let schema = self.input_schema(key)?;
+        if data.as_object().is_none_or(|m| m.is_empty()) {
+            return Err(Error::InvalidInput("Expected a nonempty declaration"));
+        }
+        crate::swagger::validate(schema, data).map_err(Error::Schema)?;
+        Ok(schema)
+    }
 }
 
 pub fn draft_warnings(schema: &Value, result: &mut Value) {

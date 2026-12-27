@@ -24,7 +24,7 @@ pub struct Tool<C> {
     pub name: &'static str,
     pub description: &'static str,
     pub access: Access<C>,
-    pub schema: fn() -> schemars::Schema,
+    pub schema: fn() -> &'static Value,
     pub run: fn(&C, &Value) -> Result<Value, String>,
 }
 

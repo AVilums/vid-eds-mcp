@@ -119,7 +119,7 @@ fn confirmed_draft_round_trip() {
         cache
             .iter()
             .flat_map(|catalog| catalog.operations.values())
-            .filter(|op| op.draft_schema.get().is_some())
+            .filter(|op| op.input_schema.get().is_some())
             .count()
     };
     assert_eq!(cached(), 0);
@@ -616,7 +616,7 @@ fn validation_requires_matching_details_and_explicit_acceptance() {
 }
 
 #[test]
-fn local_helpers_reject_mismatched_form_models_before_downloading() {
+fn direct_and_local_reads_reject_mismatched_form_models_before_downloading() {
     let (http, server) = loopback(|mut peer| {
         let (_, mut spec) = document_fixture();
         spec["paths"]["/api/doc/mnv6/{id}"]["get"]["responses"]["200"]["schema"]["$ref"] =
@@ -648,6 +648,35 @@ fn local_helpers_reject_mismatched_form_models_before_downloading() {
         eds.get_document_attachment(42, &"a".repeat(43)),
         Err(Error::Swagger)
     ));
+    for _ in 0..2 {
+        assert!(matches!(
+            eds.read("GET /api/doc/mnv6/{id}", json!({"id":42})),
+            Err(Error::Swagger)
+        ));
+    }
     drop(eds);
     server.join().unwrap();
+}
+
+#[test]
+fn cached_schemas_do_not_grant_action_access() {
+    let (_, spec) = document_fixture();
+    let catalog = Arc::new(Catalog::parse(spec.to_string().as_bytes()).unwrap());
+    for enabled in [true, false, true] {
+        let eds = Eds {
+            catalog: Mutex::new(Some(catalog.clone())),
+            ..Eds::new(Settings {
+                validation_enabled: enabled,
+                ..Default::default()
+            })
+        };
+        let op = &catalog.operations[VALIDATE];
+        assert_eq!(
+            catalog.list_access(&eds, VALIDATE, &op.spec),
+            ("action", enabled)
+        );
+        assert!(op.input_schema.get().unwrap().is_some());
+        let preview = eds.preview_action(VALIDATE, &json!({"id":42})).unwrap();
+        assert_eq!(preview["preview_id"].is_string(), enabled);
+    }
 }

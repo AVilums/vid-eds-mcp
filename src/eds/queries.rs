@@ -82,8 +82,7 @@ pub fn schema(key: &str, op: &Value) -> Result<Value, Error> {
     Ok(schema)
 }
 
-fn prepare(key: &str, op: &Value, input: &mut Value) -> Result<(), Error> {
-    let schema = schema(key, op)?;
+fn prepare(key: &str, schema: &Value, input: &mut Value) -> Result<(), Error> {
     let map = input
         .as_object_mut()
         .ok_or(Error::InvalidInput("Expected a query object"))?;
@@ -94,7 +93,7 @@ fn prepare(key: &str, op: &Value, input: &mut Value) -> Result<(), Error> {
             map.insert(k.clone(), default.clone());
         }
     }
-    swagger::validate(&schema, input).map_err(Error::Schema)?;
+    swagger::validate(schema, input).map_err(Error::Schema)?;
     for (from, to) in RANGES {
         if let (Some(a), Some(b)) = (input[from].as_str(), input[to].as_str())
             && a > b
@@ -125,12 +124,14 @@ impl Eds {
         }
         let route = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
         let catalog = self.catalog()?;
-        let op = &catalog.operations.get(key).ok_or(Error::Swagger)?.spec;
-        prepare(key, op, &mut input)?;
+        prepare(key, catalog.input_schema(key)?, &mut input)?;
         if let Route::Content(code) = kind {
-            return self.form_request(document_id(&input)?, code)?.content();
+            // The cached schema already verifies the form model and positive path ID.
+            let id = document_id(&input)?;
+            return self.authenticated(&format!("doc/{code}/{id}"))?.content();
         }
 
+        let op = &catalog.operations.get(key).ok_or(Error::Swagger)?.spec;
         let id = (key == routes::DETAILS)
             .then(|| document_id(&input))
             .transpose()?;
