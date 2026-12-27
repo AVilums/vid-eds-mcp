@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 
 pub enum Access<C> {
     ReadOnly,
@@ -24,7 +25,7 @@ pub struct Tool<C> {
     pub name: &'static str,
     pub description: &'static str,
     pub access: Access<C>,
-    pub schema: fn() -> &'static Value,
+    pub schema: &'static LazyLock<Value>,
     pub run: fn(&C, &Value) -> Result<Value, String>,
 }
 
@@ -53,7 +54,7 @@ impl<C> Registry<C> {
                 json!({
                     "name": tool.name,
                     "description": tool.description,
-                    "inputSchema": (tool.schema)(),
+                    "inputSchema": LazyLock::force(tool.schema),
                     "annotations": tool.access.annotations()
                 })
             })

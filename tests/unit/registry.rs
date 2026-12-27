@@ -2,11 +2,12 @@ use super::*;
 
 #[test]
 fn actions_have_independent_access_checks() {
+    static SCHEMA: LazyLock<Value> = LazyLock::new(|| Value::Null);
     const FIRST: Tool<bool> = Tool {
         name: "first",
         description: "First action",
         access: Access::Action(|first| *first),
-        schema: || &Value::Null,
+        schema: &SCHEMA,
         run: |_, _| Ok(json_result(json!({"ok":true}))),
     };
     const SECOND: Tool<bool> = Tool {
