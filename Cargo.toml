@@ -1,6 +1,6 @@
 [package]
 name = "vid-eds-mcp"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "Unofficial MCP server for Latvia’s VID EDS reports, tax documents, attachments and draft preparation"
 license-file = "LICENSE"
