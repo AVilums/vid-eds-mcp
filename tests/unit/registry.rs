@@ -28,3 +28,27 @@ fn actions_have_independent_access_checks() {
         assert_eq!(registry.call(&json!({"name": denied})), Err("Unknown tool"));
     }
 }
+
+#[test]
+fn execute_action_visibility_and_dispatch_follow_each_switch() {
+    for mask in 0..8 {
+        let registry = crate::tools::registry(crate::config::Settings {
+            drafts_enabled: mask & 1 != 0,
+            validation_enabled: mask & 2 != 0,
+            deletion_enabled: mask & 4 != 0,
+            ..Default::default()
+        });
+        let list = registry.list();
+        let tools = list["tools"].as_array().unwrap();
+        let listed = tools.iter().any(|tool| tool["name"] == "execute_action");
+        assert_eq!(listed, mask != 0, "switches {mask:03b}");
+
+        // Empty arguments exercise dispatch without authorizing any action.
+        let call = registry.call(&json!({"name":"execute_action"}));
+        if listed {
+            assert_eq!(call.unwrap()["isError"], true);
+        } else {
+            assert_eq!(call, Err("Unknown tool"));
+        }
+    }
+}
