@@ -12,10 +12,6 @@ impl Settings {
     pub fn load(path: Option<std::ffi::OsString>) -> Result<Self, &'static str> {
         if let Some(path) = path {
             dotenvy::from_path(path).map_err(|_| "Cannot load the specified environment file")?;
-        } else if let Err(e) = dotenvy::from_path(".env")
-            && !e.not_found()
-        {
-            return Err("Cannot load .env");
         }
 
         Ok(Self {

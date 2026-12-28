@@ -16,6 +16,7 @@ const HELP: &str = "[--env-file PATH] [command]
   status    Check VID connectivity by listing document states
   serve     Serve MCP at /mcp on VID_EDS_BIND (default 127.0.0.1:8081)
 
+Use --env-file PATH to load a file. Existing environment variables take precedence.
 With no command, run MCP over stdio. HTTP requires VID_EDS_ACCESS_KEY.
 VID_EDS_KEY is the separate credential for taxpayer data.";
 

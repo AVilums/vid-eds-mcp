@@ -211,3 +211,41 @@ fn stdio_limits_payloads_and_recovers_after_oversized_messages() {
     assert_eq!(ids, [1, 2, 5, 6]);
     assert_eq!(rejected, 2);
 }
+
+#[test]
+fn working_directory_cannot_enable_actions_implicitly() {
+    let dir = std::env::temp_dir().join(format!("vid-eds-config-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join(".env"), "VID_EDS_ENABLE_DELETION=true\n").unwrap();
+
+    let lists_action = |args: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_vid-eds-mcp"))
+            .current_dir(&dir)
+            .env_clear()
+            .env("VID_EDS_KEY", "dummy")
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "execute_action")
+    };
+    let implicit = lists_action(&[]);
+    let explicit = lists_action(&["--env-file", ".env"]);
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(!implicit);
+    assert!(explicit);
+}
