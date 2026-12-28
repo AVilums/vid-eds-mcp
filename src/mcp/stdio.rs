@@ -14,8 +14,7 @@ pub fn serve_stdio(tools: &Registry<impl Sync>) -> io::Result<()> {
                     let next = receive.lock().unwrap().recv();
                     let Ok(line) = next else { break };
                     if let Some(reply) = protocol::respond(tools, &line) {
-                        let mut out = io::stdout().lock();
-                        let _ = writeln!(out, "{reply}").and_then(|()| out.flush());
+                        write_reply(&reply);
                     }
                 }
             });
@@ -41,9 +40,7 @@ pub fn serve_stdio(tools: &Registry<impl Sync>) -> io::Result<()> {
                 if payload.is_none() {
                     input.skip_until(b'\n')?;
                 }
-                let mut out = io::stdout().lock();
-                writeln!(out, "{}", protocol::message_too_large())?;
-                out.flush()?;
+                write_reply(&protocol::message_too_large().to_string());
                 continue;
             }
             if !line.trim_ascii().is_empty() {
@@ -52,4 +49,12 @@ pub fn serve_stdio(tools: &Registry<impl Sync>) -> io::Result<()> {
         }
         Ok(())
     })
+}
+
+fn write_reply(reply: &str) {
+    let mut out = io::stdout().lock();
+    // The stdin reader can still be blocked after the client closes its reply pipe.
+    if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
+        std::process::exit(1);
+    }
 }
