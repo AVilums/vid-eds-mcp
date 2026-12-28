@@ -1,10 +1,16 @@
 version: 2
 updates:
   - package-ecosystem: cargo
+    groups:
+      cargo-updates:
+        patterns: ["*"]
     directory: "/"
     schedule:
       interval: monthly
   - package-ecosystem: github-actions
+    groups:
+      github-actions-updates:
+        patterns: ["*"]
     directory: "/"
     schedule:
       interval: monthly

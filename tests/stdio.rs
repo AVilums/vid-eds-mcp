@@ -249,3 +249,21 @@ fn working_directory_cannot_enable_actions_implicitly() {
     assert!(!implicit);
     assert!(explicit);
 }
+
+#[test]
+fn stdio_fails_when_the_client_closes_stdout() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vid-eds-mcp"))
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    writeln!(
+        child.stdin.take().unwrap(),
+        "{}",
+        json!({"jsonrpc":"2.0","id":1,"method":"ping"})
+    )
+    .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+}
