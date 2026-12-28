@@ -28,8 +28,8 @@ pub struct Attachments {
 
 impl Eds {
     pub fn list_document_attachments(&self, id: i32) -> Result<Attachments, Error> {
-        let (_, request) = self.listed_form_request(id)?;
-        let form = request.full_form()?;
+        let (_, path) = self.listed_form_path(id)?;
+        let form = self.full_form(&path)?;
         let mut attachments = Vec::new();
         collect(form, &mut attachments)?;
         Ok(Attachments { id, attachments })

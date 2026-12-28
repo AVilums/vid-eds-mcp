@@ -1,7 +1,7 @@
 //! The server side: one thread per connection, strict parsing, and a
 //! deadline for each request.
 
-use super::{Conn, Head, read_head};
+use super::request::{Conn, Request, read_head};
 use std::{
     fmt::Write as _,
     io::{self, BufReader, Write},
@@ -11,25 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_HEAD: u64 = 16 * 1024;
-const MAX_BODY: usize = 1024 * 1024;
 const MAX_CONNECTIONS: usize = 64;
 /// Time a client gets to send each request, so slow senders cannot hold a slot.
 const REQUEST_TIME: Duration = Duration::from_secs(30);
-
-pub struct Request<'a> {
-    pub method: &'a str,
-    /// Path and query, as sent.
-    pub target: &'a str,
-    head: &'a Head,
-    pub body: Vec<u8>,
-}
-
-impl Request<'_> {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.head.header(name)
-    }
-}
 
 pub struct Response {
     pub status: u16,
@@ -98,12 +82,12 @@ fn connection(tcp: TcpStream, handler: &Handler<'_>) -> io::Result<()> {
     tcp.set_nodelay(true)?;
     let mut reader = BufReader::new(Conn {
         tcp,
-        tls: None,
         until: Instant::now(),
     });
+    let mut raw = Vec::new();
     loop {
         reader.get_mut().until = Instant::now() + REQUEST_TIME;
-        let Some((response, keep_alive)) = respond(&mut reader, handler)? else {
+        let Some((response, keep_alive)) = respond(&mut reader, &mut raw, handler)? else {
             return Ok(());
         };
         // The handler may have taken a while; give the reply its own time.
@@ -122,6 +106,7 @@ fn connection(tcp: TcpStream, handler: &Handler<'_>) -> io::Result<()> {
 
 fn respond(
     reader: &mut BufReader<Conn>,
+    raw: &mut Vec<u8>,
     handler: &Handler<'_>,
 ) -> io::Result<Option<(Response, bool)>> {
     let reject = |status| Ok(Some((Response::empty(status), false)));
@@ -130,7 +115,7 @@ fn respond(
         io::ErrorKind::FileTooLarge => reject(too_large),
         _ => Err(error),
     };
-    let head = match read_head(reader, MAX_HEAD) {
+    let mut request = match read_head(reader, raw) {
         Ok(Some(head)) => head,
         Ok(None) => return Ok(None),
         Err(error) => return on_error(error, 431),
@@ -142,34 +127,15 @@ fn respond(
         "content-type",
         "mcp-protocol-version",
     ] {
-        if head.values(name).count() > 1 {
+        if request.values(name).count() > 1 {
             return reject(400);
         }
     }
-    let mut start = head.start.split(' ');
-    let (Some(method), Some(target), Some("HTTP/1.1"), None) =
-        (start.next(), start.next(), start.next(), start.next())
-    else {
-        return reject(400);
-    };
-    let body = match request_body(reader, &head) {
+    request.body = match request.read_body(reader) {
         Ok(body) => body,
         Err(error) => return on_error(error, 413),
     };
-    let request = Request {
-        method,
-        target,
-        head: &head,
-        body,
-    };
-    Ok(Some((
-        handler(&request),
-        !head.has_token("connection", "close"),
-    )))
-}
-
-fn request_body(reader: &mut impl io::BufRead, head: &Head) -> io::Result<Vec<u8>> {
-    Ok(head.read_framed(reader, MAX_BODY)?.unwrap_or_default())
+    Ok(Some((handler(&request), !request.should_close())))
 }
 
 fn write_response(stream: &mut Conn, response: &Response, keep_alive: bool) -> io::Result<()> {

@@ -144,7 +144,9 @@ fn response_filter_preserves_precision_and_drops_unknown_fields() {
         "Reports.TaxiCarriages.Parvadajums":{"properties":{"AutovaditajaPersonasKods":{"type":"string"},"BrauksanasMaksa":{"type":"number"},"NewField":{"type":"string"}}}}}).to_string().as_bytes()).unwrap();
     let rule = json!({"$ref":"#/definitions/Reports.TaxiCarriages.Result"});
     let mut data:Value=serde_json::from_str(r#"{"Parvadajumi":[{"BrauksanasMaksa":123456789012345.67,"AutovaditajaPersonasKods":"private","NewField":"private","Unexpected":"private"}]}"#).unwrap();
-    catalog.filter_response(&rule, &mut data, fields).unwrap();
+    catalog
+        .filter_response(&rule, &mut data, for_model)
+        .unwrap();
     assert_eq!(
         data.to_string(),
         r#"{"Parvadajumi":[{"BrauksanasMaksa":123456789012345.67}]}"#
@@ -156,7 +158,7 @@ fn response_filter_preserves_precision_and_drops_unknown_fields() {
     ] {
         assert!(
             catalog
-                .filter_response(&rule, &mut malformed, fields)
+                .filter_response(&rule, &mut malformed, for_model)
                 .is_none()
         );
     }
@@ -240,16 +242,13 @@ fn audit_read_contracts() {
         }
         prepare(key, s, &mut input).unwrap_or_else(|e| panic!("{key} {e}"));
         if let Route::Content(code) = Route::parse(key) {
-            assert!(
-                crate::eds::routes::content_contract(code, op, &catalog),
-                "{key}"
-            );
+            assert!(catalog.content_contract(op, code), "{key}");
             continue;
         }
         let rule = &op["responses"]["200"]["schema"];
         let mut value = example(rule, &spec["definitions"]);
         catalog
-            .filter_response(rule, &mut value, fields)
+            .filter_response(rule, &mut value, for_model)
             .unwrap_or_else(|| panic!("{key}"));
         let out = page(key, &input, value).unwrap();
         assert!(!out.to_string().contains("private"), "{key}");
