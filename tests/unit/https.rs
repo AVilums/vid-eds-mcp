@@ -15,7 +15,7 @@ fn exchange(
     key: Option<&str>,
     method: Method<'_>,
     wire: &str,
-) -> (io::Result<Reply>, String, String) {
+) -> (Result<Reply, ErrorKind>, String, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let client = Client::loopback(listener.local_addr().unwrap());
     std::thread::scope(|scope| {
@@ -122,6 +122,18 @@ fn bounded_responses_with_different_framing() {
     ] {
         assert!(response(wire).is_err());
     }
+}
+
+#[test]
+fn transport_preserves_recovery_hints_without_error_details() {
+    for kind in [ErrorKind::TimedOut, ErrorKind::ConnectionReset] {
+        let error = std::io::Error::new(kind, "private request details");
+        assert_eq!(transport(ureq::Error::Io(error)), kind);
+    }
+    assert_eq!(
+        transport(ureq::Error::HostNotFound),
+        ErrorKind::NotConnected
+    );
 }
 
 #[test]

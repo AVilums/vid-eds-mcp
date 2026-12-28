@@ -32,7 +32,7 @@ impl Eds {
             let reply = self
                 .http
                 .send("/api/help/docs/default", None, Method::Get, 4 * 1024 * 1024)
-                .map_err(|e| transport_error(e.kind(), Error::Swagger))?;
+                .map_err(|kind| transport_error(kind, Error::Swagger))?;
             match reply.status {
                 200 => Catalog::parse(&reply.body).ok_or(Error::Swagger),
                 429 => Err(Error::RateLimited(reply.retry_after_secs)),
@@ -66,7 +66,7 @@ impl Eds {
         let reply = self
             .http
             .send(&format!("/api/{path}"), Some(key), method, limit)
-            .map_err(|e| transport_error(e.kind(), Error::Request))?;
+            .map_err(|kind| transport_error(kind, Error::Request))?;
         match reply.status {
             200..=299 => Ok(reply),
             429 => Err(Error::RateLimited(reply.retry_after_secs)),

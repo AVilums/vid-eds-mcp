@@ -1,5 +1,5 @@
 //! Synchronous requests to one fixed VID origin. No redirects or ambient proxies.
-use std::{io, time::Duration};
+use std::{io::ErrorKind, time::Duration};
 use ureq::{Agent, http::Request};
 
 pub struct Reply {
@@ -54,14 +54,14 @@ impl Client {
         bearer: Option<&str>,
         method: Method<'_>,
         limit: usize,
-    ) -> io::Result<Reply> {
+    ) -> Result<Reply, ErrorKind> {
         if !path.starts_with('/')
             || !path
                 .bytes()
                 .chain(bearer.unwrap_or_default().bytes())
                 .all(|b| b.is_ascii_graphic())
         {
-            return Err(io::ErrorKind::InvalidInput.into());
+            return Err(ErrorKind::InvalidInput);
         }
         let mut req = Request::builder()
             .uri(format!("{}{path}", self.origin))
@@ -86,7 +86,7 @@ impl Client {
         let status = reply.status().as_u16();
         let headers = reply.headers();
         if headers.contains_key("content-length") && headers.contains_key("transfer-encoding") {
-            return Err(io::ErrorKind::InvalidData.into());
+            return Err(ErrorKind::InvalidData);
         }
         let mut delays = headers.get_all("retry-after").iter();
         let retry_after_secs = match (status, delays.next(), delays.next()) {
@@ -110,19 +110,19 @@ impl Client {
     }
 }
 
-fn invalid(_: ureq::http::Error) -> io::Error {
-    io::ErrorKind::InvalidInput.into()
+fn invalid(_: ureq::http::Error) -> ErrorKind {
+    ErrorKind::InvalidInput
 }
 
-fn transport(error: ureq::Error) -> io::Error {
+fn transport(error: ureq::Error) -> ErrorKind {
     match error {
-        ureq::Error::Io(e) => e,
-        ureq::Error::Timeout(_) => io::ErrorKind::TimedOut.into(),
+        ureq::Error::Io(e) => e.kind(),
+        ureq::Error::Timeout(_) => ErrorKind::TimedOut,
         ureq::Error::BodyExceedsLimit(_) | ureq::Error::LargeResponseHeader(..) => {
-            io::ErrorKind::FileTooLarge.into()
+            ErrorKind::FileTooLarge
         }
-        ureq::Error::HostNotFound => io::ErrorKind::NotConnected.into(),
-        _ => io::ErrorKind::InvalidData.into(),
+        ureq::Error::HostNotFound => ErrorKind::NotConnected,
+        _ => ErrorKind::InvalidData,
     }
 }
 
