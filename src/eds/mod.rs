@@ -8,8 +8,8 @@ mod previews;
 mod queries;
 mod routes;
 
+pub use actions::draft_warnings;
 pub use attachments::Attachment;
-pub use catalog::View;
 pub use routes::Route;
 
 use crate::{config::Settings, http::Client, swagger::Catalog};

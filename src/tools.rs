@@ -1,6 +1,6 @@
 use crate::{
     config::Settings,
-    eds::{Attachment, Eds, Error, View},
+    eds::{Attachment, Eds, Error, Route, draft_warnings},
     mcp::{self, Access, Registry, Tool},
 };
 use schemars::JsonSchema;
@@ -200,10 +200,10 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
     let remote = catalog.operations.iter().map(|(key, op)| {
         let summary = op.spec["summary"].as_str().unwrap_or_default();
         let id = op.spec["operationId"].as_str().unwrap_or_default();
-        (key.as_str(), summary, id)
+        (key.as_str(), summary, id, Some(op))
     });
-    let local = LOCAL.iter().map(|read| (read.key, read.summary, ""));
-    for (key, summary, id) in remote.chain(local) {
+    let local = LOCAL.iter().map(|read| (read.key, read.summary, "", None));
+    for (key, summary, id, op) in remote.chain(local) {
         if !query.is_empty() && !matches_query(&query, key, summary, id) {
             continue;
         }
@@ -211,11 +211,8 @@ fn list_operations(eds: &Eds, args: List) -> Result<Value, Error> {
         if total <= args.offset || items.len() == limit {
             continue;
         }
-        items.push(if local_read(key).is_some() {
-            json!({"operation":key,"access":"read","enabled":true,"summary":summary})
-        } else {
-            catalog.describe(eds, key, View::Summary)?
-        });
+        let (access, enabled) = op.map_or(("read", true), |op| catalog.access(eds, key, op));
+        items.push(json!({"operation":key,"access":access,"enabled":enabled,"summary":summary}));
     }
     let end = args.offset + items.len();
 
@@ -232,9 +229,22 @@ fn get_operation(eds: &Eds, args: Operation) -> Result<Value, Error> {
             "description":read.summary, "input_schema":LazyLock::force(read.schema)
         })));
     }
-    eds.catalog()?
-        .describe(eds, key, View::Details)
-        .map(mcp::json_result)
+    let catalog = eds.catalog()?;
+    let op = catalog
+        .operations
+        .get(key)
+        .ok_or(Error::InvalidInput("Unknown operation"))?;
+    let (access, enabled) = catalog.access(eds, key, op);
+    let mut details = json!({
+        "operation":key, "access":access, "enabled":enabled,
+        "summary":op.spec["summary"], "responses":op.spec["responses"]
+    });
+    if Route::parse(key) != Route::Unsupported {
+        let input = catalog.input_schema(key)?;
+        draft_warnings(input, &mut details);
+        details["input_schema"] = input.clone();
+    }
+    Ok(mcp::json_result(details))
 }
 
 fn execute_read(eds: &Eds, args: Call) -> Result<Value, Error> {

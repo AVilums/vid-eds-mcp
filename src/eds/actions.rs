@@ -170,7 +170,7 @@ fn document_id(data: &Value) -> Result<i32, Error> {
         .ok_or(Error::InvalidInput("Expected only a positive document id"))
 }
 
-pub(super) fn draft_warnings(schema: &Value, result: &mut Value) {
+pub fn draft_warnings(schema: &Value, result: &mut Value) {
     if let Some(fields) = schema.get("x-unresolved-required") {
         result["unresolved_required"] = fields.clone();
         result["warning"] = json!(

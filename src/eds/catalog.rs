@@ -3,48 +3,21 @@ use super::{Eds, Error, Route, queries};
 use crate::swagger::{Catalog, Operation};
 use serde_json::Value;
 
-pub enum View {
-    Summary,
-    Details,
-}
-
 impl Catalog {
-    pub fn describe(&self, eds: &Eds, key: &str, view: View) -> Result<Value, Error> {
-        let op = self
-            .operations
-            .get(key)
-            .ok_or(Error::InvalidInput("Unknown operation"))?;
-        let route = Route::parse(key);
-        let (access, enabled) = match route {
+    pub fn access(&self, eds: &Eds, key: &str, op: &Operation) -> (&'static str, bool) {
+        match Route::parse(key) {
             Route::Read => ("read", true),
             Route::Content(code) => ("read", self.content_contract(&op.spec, code)),
             Route::Unsupported => ("unsupported", false),
             action => (
                 "action",
-                action.action_enabled(eds) && self.cached_schema(key, op).is_ok(),
+                action.action_enabled(eds) && self.input_schema(key).is_ok(),
             ),
-        };
-        let mut result = serde_json::json!({"operation":key,"access":access,"enabled":enabled});
-        if matches!(view, View::Summary) {
-            result["summary"] = Value::from(op.spec["summary"].as_str().unwrap_or_default());
-            return Ok(result);
         }
-        result["summary"] = op.spec["summary"].clone();
-        result["responses"] = op.spec["responses"].clone();
-        if route != Route::Unsupported {
-            let input = self.cached_schema(key, op)?;
-            super::actions::draft_warnings(input, &mut result);
-            result["input_schema"] = input.clone();
-        }
-        Ok(result)
     }
 
     pub fn input_schema(&self, key: &str) -> Result<&Value, Error> {
         let op = self.operations.get(key).ok_or(Error::Swagger)?;
-        self.cached_schema(key, op)
-    }
-
-    fn cached_schema<'a>(&self, key: &str, op: &'a Operation) -> Result<&'a Value, Error> {
         op.input_schema
             .get_or_init(|| self.build_schema(key, &op.spec))
             .as_ref()
