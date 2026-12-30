@@ -7,12 +7,12 @@
     "url": "https://github.com/AVilums/vid-eds-mcp",
     "source": "github"
   },
-  "version": "0.7.0",
+  "version": "0.7.1",
   "packages": [
     {
       "registryType": "cargo",
       "identifier": "vid-eds-mcp",
-      "version": "0.7.0",
+      "version": "0.7.1",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         {
