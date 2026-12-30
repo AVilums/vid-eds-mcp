@@ -34,9 +34,13 @@ impl Eds {
         if data["DokumentaVersija"]
             .as_str()
             .is_none_or(|s| s.trim().is_empty())
-            && let Ok(version) = self.listed_document_version(id)
         {
-            data["DokumentaVersija"] = json!(version)
+            // Version lookup is optional, but callers must respect VID's retry delay.
+            match self.listed_document_version(id) {
+                Ok(version) => data["DokumentaVersija"] = json!(version),
+                Err(error @ Error::RateLimited(_)) => return Err(error),
+                Err(_) => {}
+            }
         }
         Ok(())
     }

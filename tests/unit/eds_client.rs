@@ -419,6 +419,10 @@ fn rate_limits_preserve_only_unambiguous_delays() {
                 "GET /api/doc/states",
                 "Retry-After: 2\r\nRetry-After: 3\r\n",
             ),
+            (
+                "GET /api/doc?id=42&atgrieztIerakstus=1",
+                "Retry-After: 30\r\n",
+            ),
         ] {
             peer.expect(request, None);
             write!(
@@ -446,6 +450,11 @@ fn rate_limits_preserve_only_unambiguous_delays() {
             "EDS rate limit reached (HTTP 429). Try again later."
         );
     }
+    let mut details = json!({"Id":42});
+    assert!(matches!(
+        eds.complete_document_details(42, &mut details),
+        Err(Error::RateLimited(Some(30)))
+    ));
     server.join().unwrap();
 }
 
