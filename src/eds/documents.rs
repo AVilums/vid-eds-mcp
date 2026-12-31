@@ -4,6 +4,9 @@ use crate::http::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+const UNSUPPORTED_CONTENT: Error = Error::InvalidInput(
+    "EDS does not expose content or attachments for this document version. Do not retry either helper. Use GET /api/doc/{id} for metadata and feedback.",
+);
 const FORM_LIMIT: usize = 8 * 1024 * 1024;
 
 fn validate_document_id(id: i32) -> Result<(), Error> {
@@ -68,9 +71,7 @@ impl Eds {
 
     pub(super) fn listed_form_path(&self, id: i32) -> Result<(String, String), Error> {
         let version = self.listed_document_version(id)?;
-        let code = content_route(&version).ok_or(Error::InvalidInput(
-            "No supported EDS content route for this version. Use GET /api/doc/{id} for metadata and feedback.",
-        ))?;
+        let code = content_route(&version).ok_or(UNSUPPORTED_CONTENT)?;
         Ok((version, self.form_path(id, &code)?))
     }
 
@@ -79,7 +80,7 @@ impl Eds {
         // Local helpers and deletion derive the route from VID metadata.
         let catalog = self.catalog()?;
         let key = format!("GET /api/doc/{code}/{{id}}");
-        let op = catalog.operations.get(&key).ok_or(Error::Swagger)?;
+        let op = catalog.operations.get(&key).ok_or(UNSUPPORTED_CONTENT)?;
         if !catalog.content_contract(&op.spec, code) {
             return Err(Error::Swagger);
         }

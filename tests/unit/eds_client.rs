@@ -628,6 +628,37 @@ fn validation_requires_matching_details_and_explicit_acceptance() {
 }
 
 #[test]
+fn unsupported_versions_direct_both_helpers_to_metadata() {
+    let (http, server) = loopback(|mut peer| {
+        for version in ["DokIINGDv12", "DokANGv1"] {
+            peer.expect("GET /api/doc?id=42&atgrieztIerakstus=1", None);
+            peer.reply(
+                200,
+                &json!([{"Id":42,"DokumentaVersija":version}]).to_string(),
+            );
+        }
+    });
+    let (_, spec) = document_fixture();
+    let eds = Eds {
+        http,
+        catalog: Catalog::parse(spec.to_string().as_bytes()).unwrap().into(),
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            ..Default::default()
+        })
+    };
+    for error in [
+        eds.get_document_content(42).err().unwrap(),
+        eds.list_document_attachments(42).err().unwrap(),
+    ] {
+        let message = error.to_string();
+        assert!(message.contains("GET /api/doc/{id}"));
+        assert!(!message.contains("Retry discovery"));
+    }
+    server.join().unwrap();
+}
+
+#[test]
 fn direct_and_local_reads_reject_mismatched_form_models_before_downloading() {
     let (http, server) = loopback(|mut peer| {
         let (_, mut spec) = document_fixture();
