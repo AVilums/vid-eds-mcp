@@ -120,7 +120,7 @@ const TOOLS: &[Tool<Eds>] = &[
         Access::Preview,
         preview_action,
         CALL,
-        "Preview a draft, validation or deletion. The user submits manually in VID EDS. Drafts get structural checks only. Enabled deletion previews read current metadata and content. Review the full input and unresolved_required with the user. Enabled previews expire after 10 minutes."
+        "Preview a draft, validation or deletion. Draft previews check input structure only. VID may prefill additional data. Ask the user to review the saved draft in EDS before manual submission. Enabled deletion previews read current metadata and content. Review the full input and unresolved_required with the user. Enabled previews expire after 10 minutes."
     ),
     operation!(
         Access::Action(Eds::actions_enabled),
