@@ -102,7 +102,7 @@ const TOOLS: &[Tool<Eds>] = &[
         Access::ReadOnly,
         list_operations,
         LIST,
-        "Search unknown keys only. Use '/api/reports/' once for all reports. Taxbooks and employee work periods are employer-facing. No report verifies your own current employer. For that question, direct the user to Algas nodokļa grāmatiņa in EDS. Skip catalog scans and declaration reads. Reuse prior results. Disabled actions can be previewed. Unsupported operations cannot run."
+        "Search unknown keys only. Use '/api/reports/' once for all reports. Taxbooks and employee work periods are employer-facing. No report verifies your own current employer. For that question, direct the user to Algas nodokļa grāmatiņa in EDS. Skip catalog scans and declaration reads. For incoming VID messages or requests, direct users to Sarakste ar VID in EDS. The inbox is unavailable. Skip document searches for inbox questions. Document feedback covers individual submissions only. Reuse prior results. Disabled actions can be previewed. Unsupported operations cannot run."
     ),
     operation!(
         Access::ReadOnly,
