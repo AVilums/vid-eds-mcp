@@ -2,9 +2,9 @@
 use super::{
     Eds, Error, Route,
     client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES, DOCUMENT_STATES_LIMIT},
-    documents::document_path,
+    documents::{document_path, enrich_document_list},
     fields::for_model,
-    routes::{self, PAYMENTS, POSITIONS, TAXI},
+    routes::{self, DOCUMENTS, PAYMENTS, POSITIONS, TAXI},
 };
 use crate::swagger;
 use serde::Deserialize;
@@ -22,45 +22,67 @@ const RANGES: [(&str, &str); 5] = [
 
 impl Eds {
     pub fn read(&self, key: &str, mut input: Value) -> Result<Value, Error> {
-        let kind = Route::parse(key);
-        if !kind.is_read() {
+        let route = Route::parse(key);
+        if !route.is_read() {
             return Err(Error::InvalidInput("Not an approved read operation"));
         }
+
         let catalog = self.catalog()?;
         prepare(key, catalog.input_schema(key)?, &mut input)?;
-        if let Route::Content(code) = kind {
+        if let Route::Content(code) = route {
             let id = document_id(&input)?;
             return self.content(&format!("doc/{code}/{id}"));
         }
 
-        let path = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
-        let limit = if path == DOCUMENT_STATES {
+        let path = request_path(key, &input)?;
+        let mut data = self.fetch_read(catalog, key, &path)?;
+        match key {
+            routes::DETAILS => self.complete_document_details(document_id(&input)?, &mut data)?,
+            DOCUMENTS => enrich_document_list(catalog, &mut data)?,
+            _ => {}
+        }
+        page(key, &input, data)
+    }
+
+    fn fetch_read(
+        &self,
+        catalog: &swagger::Catalog,
+        key: &str,
+        path: &str,
+    ) -> Result<Value, Error> {
+        let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
+        let limit = if key.strip_prefix("GET /api/") == Some(DOCUMENT_STATES) {
             DOCUMENT_STATES_LIMIT
         } else {
             DEFAULT_JSON_LIMIT
         };
-        let (mut path, document) = if key == routes::DETAILS {
-            let id = document_id(&input)?;
-            input.as_object_mut().ok_or(Error::Swagger)?.remove("id");
-            (document_path(id)?, Some(id))
-        } else {
-            (path.to_owned(), None)
-        };
-        if key != POSITIONS && input.as_object().is_some_and(|q| !q.is_empty()) {
-            let query = swagger::read::query(&input).ok_or(Error::Swagger)?;
-            path.push('?');
-            path.push_str(&serde_urlencoded::to_string(query).map_err(|_| Error::Request)?);
-        }
-        let mut data: Value = self.get_json(&path, limit)?;
-        let op = catalog.operations.get(key).ok_or(Error::Swagger)?;
+        let mut data = self.get_json(path, limit)?;
         catalog
             .filter_response(&op.spec["responses"]["200"]["schema"], &mut data, for_model)
             .ok_or(Error::InvalidResponse)?;
-        if let Some(id) = document {
-            self.complete_document_details(id, &mut data)?;
-        }
-        page(key, &input, data)
+        Ok(data)
     }
+}
+
+fn request_path(key: &str, input: &Value) -> Result<String, Error> {
+    let path = key.strip_prefix("GET /api/").ok_or(Error::Swagger)?;
+    // Position search and pagination run locally on the full dictionary.
+    if key == POSITIONS {
+        return Ok(path.to_owned());
+    }
+
+    let mut query = swagger::read::query(input).ok_or(Error::Swagger)?;
+    let mut path = if key == routes::DETAILS {
+        query.retain(|(name, _)| *name != "id");
+        document_path(document_id(input)?)?
+    } else {
+        path.to_owned()
+    };
+    if !query.is_empty() {
+        path.push('?');
+        path.push_str(&serde_urlencoded::to_string(query).map_err(|_| Error::Request)?);
+    }
+    Ok(path)
 }
 
 pub(super) fn schema(key: &str, op: &Value) -> Result<Value, Error> {
@@ -76,7 +98,7 @@ pub(super) fn schema(key: &str, op: &Value) -> Result<Value, Error> {
     }
     if matches!(
         key,
-        POSITIONS | PAYMENTS | TAXI | "GET /api/doc" | "GET /api/officials"
+        POSITIONS | PAYMENTS | TAXI | DOCUMENTS | "GET /api/officials"
     ) {
         for (name, min, default) in [
             (OFFSET, 0, 0),

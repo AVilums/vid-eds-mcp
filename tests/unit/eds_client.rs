@@ -628,6 +628,39 @@ fn validation_requires_matching_details_and_explicit_acceptance() {
 }
 
 #[test]
+fn document_list_marks_content_support_without_fetching_forms() {
+    let (doc, mut spec) = document_fixture();
+    spec["paths"]["/api/doc"] = json!({"get":{
+        "parameters":[
+            {"name":"atgrieztIerakstus","in":"query","type":"integer","required":false},
+            {"name":"izlaistIerakstus","in":"query","type":"integer","required":false}
+        ],
+        "responses":{"200":{"schema":{"type":"array","items":{"$ref":"#/definitions/Documents.Dokuments"}}}}
+    }});
+    let (http, server) = loopback(move |mut peer| {
+        peer.expect("GET /api/doc?atgrieztIerakstus=10&izlaistIerakstus=0", None);
+        let mut rows = vec![doc; 3];
+        rows[1]["DokumentaVersija"] = json!("DokIINGDv12");
+        rows[2].as_object_mut().unwrap().remove("DokumentaVersija");
+        peer.reply(200, &json!(rows).to_string());
+    });
+    let eds = Eds {
+        http,
+        catalog: Catalog::parse(spec.to_string().as_bytes()).unwrap().into(),
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            ..Default::default()
+        })
+    };
+    let page = eds.read("GET /api/doc", json!({})).unwrap();
+    assert_eq!(page["data"][0]["content_available"], true);
+    assert_eq!(page["data"][1]["content_available"], false);
+    assert_eq!(page["data"][2]["content_available"], false);
+    assert!(page["next_offset"].is_null());
+    server.join().unwrap();
+}
+
+#[test]
 fn unsupported_versions_direct_both_helpers_to_metadata() {
     let (http, server) = loopback(|mut peer| {
         for version in ["DokIINGDv12", "DokANGv1"] {
