@@ -1,5 +1,5 @@
 //! Resolve VID operations against their own catalog and cache only immutable schemas.
-use super::{Eds, Error, Route, queries};
+use super::{Eds, Error, Route, documents::UNSUPPORTED_CONTENT, queries};
 use crate::swagger::{Catalog, Operation};
 use serde_json::Value;
 
@@ -22,6 +22,15 @@ impl Catalog {
             .get_or_init(|| self.build_schema(key, &op.spec))
             .as_ref()
             .ok_or(Error::Swagger)
+    }
+
+    pub(super) fn check_content_route(&self, code: &str) -> Result<(), Error> {
+        let key = format!("GET /api/doc/{code}/{{id}}");
+        let op = self.operations.get(&key).ok_or(UNSUPPORTED_CONTENT)?;
+        if !self.content_contract(&op.spec, code) {
+            return Err(Error::Swagger);
+        }
+        Ok(())
     }
 
     pub(super) fn content_contract(&self, op: &Value, code: &str) -> bool {

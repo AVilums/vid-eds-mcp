@@ -2,6 +2,7 @@
 use super::Eds;
 
 pub(super) const VALIDATE: &str = "GET /api/doc/{id}/validate";
+pub(super) const DOCUMENTS: &str = "GET /api/doc";
 pub(super) const DETAILS: &str = "GET /api/doc/{id}";
 pub(super) const DELETE: &str = "DELETE /api/doc/{id}";
 
@@ -25,7 +26,7 @@ impl<'a> Route<'a> {
         match key {
             VALIDATE => Self::Validate,
             DELETE => Self::Delete,
-            "GET /api/doc"
+            DOCUMENTS
             | DETAILS
             | "GET /api/doc/states"
             | "GET /api/departments"

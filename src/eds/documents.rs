@@ -1,6 +1,6 @@
 //! Resolve the document version before reading its content or attachments.
 use super::{Eds, Error, client::DEFAULT_JSON_LIMIT, routes};
-use crate::http::Method;
+use crate::{http::Method, swagger::Catalog};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -27,6 +27,19 @@ struct Document {
 pub(super) fn document_path(id: i32) -> Result<String, Error> {
     validate_document_id(id)?;
     Ok(format!("doc/{id}"))
+}
+
+pub(super) fn enrich_document_list(catalog: &Catalog, data: &mut Value) -> Result<(), Error> {
+    for doc in data.as_array_mut().ok_or(Error::InvalidResponse)? {
+        let doc = doc.as_object_mut().ok_or(Error::InvalidResponse)?;
+        let available = doc
+            .get("DokumentaVersija")
+            .and_then(Value::as_str)
+            .and_then(content_route)
+            .is_some_and(|code| catalog.check_content_route(&code).is_ok());
+        doc.insert("content_available".into(), Value::Bool(available));
+    }
+    Ok(())
 }
 
 impl Eds {

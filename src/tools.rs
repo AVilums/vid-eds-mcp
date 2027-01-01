@@ -114,7 +114,7 @@ const TOOLS: &[Tool<Eds>] = &[
         Access::ReadOnly,
         execute_read,
         CALL,
-        "Run a read with the input from get_operation. Use {} for no arguments. For paged VID reads pass next_offset as izlaistIerakstus. Use local/content or local/attachments with a document id."
+        "Run a read with the input from get_operation. Use {} for no arguments. For paged VID reads pass next_offset as izlaistIerakstus. GET /api/doc lists content_available by version. If false, skip local/content and local/attachments. Use GET /api/doc/{id} for metadata."
     ),
     operation!(
         Access::Preview,
