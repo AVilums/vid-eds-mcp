@@ -3,7 +3,7 @@ use super::{
     Eds, Error, Route,
     client::{DEFAULT_JSON_LIMIT, DOCUMENT_STATES, DOCUMENT_STATES_LIMIT},
     documents::{document_path, enrich_document_list},
-    fields::for_model,
+    fields,
     routes::{self, DOCUMENTS, PAYMENTS, POSITIONS, TAXI},
 };
 use crate::swagger;
@@ -31,14 +31,14 @@ impl Eds {
         prepare(key, catalog.input_schema(key)?, &mut input)?;
         if let Route::Content(code) = route {
             let id = document_id(&input)?;
-            return self.content(&format!("doc/{code}/{id}"));
+            return self.content(id, code);
         }
 
         let path = request_path(key, &input)?;
         let mut data = self.fetch_read(catalog, key, &path)?;
         match key {
             routes::DETAILS => self.complete_document_details(document_id(&input)?, &mut data)?,
-            DOCUMENTS => enrich_document_list(catalog, &mut data)?,
+            DOCUMENTS => enrich_document_list(catalog, input.get("id"), &mut data)?,
             _ => {}
         }
         page(key, &input, data)
@@ -58,7 +58,11 @@ impl Eds {
         };
         let mut data = self.get_json(path, limit)?;
         catalog
-            .filter_response(&op.spec["responses"]["200"]["schema"], &mut data, for_model)
+            .filter_response(
+                &op.spec["responses"]["200"]["schema"],
+                &mut data,
+                &mut fields::report,
+            )
             .ok_or(Error::InvalidResponse)?;
         Ok(data)
     }

@@ -54,11 +54,9 @@ impl Catalog {
         })
     }
 
-    pub fn object_model(&self, reference: &Value) -> bool {
-        reference
-            .as_str()
-            .and_then(|r| r.strip_prefix("#/definitions/"))
-            .is_some_and(|name| self.definitions[name]["type"] == "object")
+    pub fn model(&self, reference: &Value) -> Option<&Value> {
+        self.definitions
+            .get(reference.as_str()?.strip_prefix("#/definitions/")?)
     }
 
     /// Build a self-contained request schema using local references only.

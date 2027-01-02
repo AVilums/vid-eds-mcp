@@ -128,7 +128,11 @@ fn authenticated_mcp_over_http() {
         .starts_with("HTTP/1.1 202")
     );
     let preview = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"preview_action","arguments":{"operation":"GET /api/doc/{id}/validate","input":{"id":42}}}}"#;
-    for op in ["GET /api/doc/{id}/submit", "DELETE /api/doc/{id}"] {
+    for op in [
+        "GET /api/doc/{id}/submit",
+        "POST /api/doc/{id}/submit",
+        "DELETE /api/doc/{id}",
+    ] {
         let body = preview.replace("GET /api/doc/{id}/validate", op);
         let reply = send(
             addr,

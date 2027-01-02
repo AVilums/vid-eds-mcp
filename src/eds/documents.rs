@@ -1,6 +1,6 @@
 //! Resolve the document version before reading its content or attachments.
-use super::{Eds, Error, client::DEFAULT_JSON_LIMIT, routes};
-use crate::{http::Method, swagger::Catalog};
+use super::{Eds, Error, client::DEFAULT_JSON_LIMIT, fields, routes};
+use crate::swagger::Catalog;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -29,14 +29,21 @@ pub(super) fn document_path(id: i32) -> Result<String, Error> {
     Ok(format!("doc/{id}"))
 }
 
-pub(super) fn enrich_document_list(catalog: &Catalog, data: &mut Value) -> Result<(), Error> {
+pub(super) fn enrich_document_list(
+    catalog: &Catalog,
+    expected_id: Option<&Value>,
+    data: &mut Value,
+) -> Result<(), Error> {
     for doc in data.as_array_mut().ok_or(Error::InvalidResponse)? {
+        if expected_id.is_some_and(|id| doc["Id"] != *id) {
+            return Err(Error::InvalidResponse);
+        }
         let doc = doc.as_object_mut().ok_or(Error::InvalidResponse)?;
         let available = doc
             .get("DokumentaVersija")
             .and_then(Value::as_str)
             .and_then(content_route)
-            .is_some_and(|code| catalog.check_content_route(&code).is_ok());
+            .is_some_and(|code| catalog.content_schema(&code).is_ok());
         doc.insert("content_available".into(), Value::Bool(available));
     }
     Ok(())
@@ -75,41 +82,39 @@ impl Eds {
             .ok_or(Error::InvalidResponse)
     }
 
-    pub fn get_document_content(&self, id: i32) -> Result<Value, Error> {
-        let (version, path) = self.listed_form_path(id)?;
-        let mut result = json!({"id":id,"version":version});
-        result["content"] = self.content(&path)?;
-        Ok(result)
-    }
-
-    pub(super) fn listed_form_path(&self, id: i32) -> Result<(String, String), Error> {
+    pub(super) fn listed_form(&self, id: i32) -> Result<(String, String), Error> {
         let version = self.listed_document_version(id)?;
         let code = content_route(&version).ok_or(UNSUPPORTED_CONTENT)?;
-        Ok((version, self.form_path(id, &code)?))
+        Ok((version, code))
     }
 
-    pub(super) fn form_path(&self, id: i32, code: &str) -> Result<String, Error> {
-        validate_document_id(id)?;
-        self.catalog()?.check_content_route(code)?;
-        Ok(format!("doc/{code}/{id}"))
+    pub fn get_document_content(&self, id: i32) -> Result<Value, Error> {
+        let (version, code) = self.listed_form(id)?;
+        let content = self.content(id, &code)?;
+        Ok(json!({"id":id,"version":version,"content":content}))
     }
 
-    pub(super) fn content(&self, path: &str) -> Result<Value, Error> {
-        // Embedded files count towards the wire limit, but not the content returned to MCP.
-        let mut bytes = self.request(path, Method::Get, FORM_LIMIT)?.body;
-        let mut form = parse_form(&bytes)?;
-        omit_file_data(&mut form);
-        // Reuse the download buffer for the compact JSON size check.
-        bytes.clear();
-        serde_json::to_writer(&mut bytes, &form).map_err(|_| Error::InvalidResponse)?;
-        if bytes.len() > DEFAULT_JSON_LIMIT {
+    pub(super) fn content(&self, id: i32, code: &str) -> Result<Value, Error> {
+        let (schema, mut form) = self.full_form(id, code)?;
+        self.catalog()?
+            .filter_response(schema, &mut form, &mut fields::form)
+            .ok_or(Error::InvalidResponse)?;
+        // The size limit applies after removing embedded files.
+        if form.to_string().len() > DEFAULT_JSON_LIMIT {
             return Err(Error::TooLarge);
         }
         Ok(form)
     }
 
-    pub(super) fn full_form(&self, path: &str) -> Result<Value, Error> {
-        parse_form(&self.request(path, Method::Get, FORM_LIMIT)?.body)
+    // Deletion compares the original form, including fields hidden from the model.
+    pub(super) fn full_form(&self, id: i32, code: &str) -> Result<(&Value, Value), Error> {
+        validate_document_id(id)?;
+        let schema = self.catalog()?.content_schema(code)?;
+        let form: Value = self.get_json(&format!("doc/{code}/{id}"), FORM_LIMIT)?;
+        if form["Id"] != id {
+            return Err(Error::InvalidResponse);
+        }
+        Ok((schema, form))
     }
 }
 
@@ -122,26 +127,6 @@ pub(super) fn content_route(version: &str) -> Option<String> {
     }
 
     routes::versioned(code).then(|| code.to_owned())
-}
-
-fn omit_file_data(value: &mut Value) {
-    match value {
-        Value::Object(fields) => {
-            fields.remove("Saturs");
-            fields.remove("FileContent");
-            fields.values_mut().for_each(omit_file_data);
-        }
-        Value::Array(items) => items.iter_mut().for_each(omit_file_data),
-        _ => {}
-    }
-}
-
-fn parse_form(bytes: &[u8]) -> Result<Value, Error> {
-    let form: Value = serde_json::from_slice(bytes).map_err(|_| Error::InvalidResponse)?;
-    if !form.is_object() {
-        return Err(Error::InvalidResponse);
-    }
-    Ok(form)
 }
 
 #[cfg(test)]

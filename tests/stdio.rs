@@ -93,6 +93,7 @@ fn universal_tools_and_read_policy() {
             ("GET /api/doc/{id}/validate", json!({"id":1}), "approved"),
             ("DELETE /api/doc/{id}", json!({"id":1}), "approved"),
             ("GET /api/doc/{id}/submit", json!({"id":1}), "approved"),
+            ("POST /api/doc/{id}/submit", json!({"id":1}), "approved"),
             ("GET /api/doc/newv01/{id}", json!({"id":1}), "approved"),
             ("POST /api/doc/mnv6", json!({}), "approved"),
             ("GET /api/doc/../auth", json!({}), "approved"),
@@ -122,7 +123,11 @@ fn confirmation_and_independent_action_policy() {
                 json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":args}}),
             )
         };
-        for action in ["GET /api/doc/{id}/submit", "DELETE /api/doc/{id}"] {
+        for action in [
+            "GET /api/doc/{id}/submit",
+            "POST /api/doc/{id}/submit",
+            "DELETE /api/doc/{id}",
+        ] {
             let args = json!({"operation":action,"input":{"id":42}});
             let preview = call("preview_action", args);
             if action.ends_with("/submit") {

@@ -1,6 +1,42 @@
+use serde_json::{Map, Value};
+
+pub(super) fn report(model: &str, row: &mut Map<String, Value>) -> Option<()> {
+    let (required, optional) = for_model(model)?;
+    row.retain(|key, _| {
+        required
+            .split_ascii_whitespace()
+            .chain(optional.split_ascii_whitespace())
+            .any(|name| name == key)
+    });
+    required
+        .split_ascii_whitespace()
+        .all(|key| row.get(key).is_some_and(|v| !v.is_null()))
+        .then_some(())
+}
+
+// Keep business fields such as VAT numbers. A generic name like Kods is
+// a personal code only on specific rows, not throughout the catalog.
+pub(super) fn form(model: &str, row: &mut Map<String, Value>) -> Option<()> {
+    match model {
+        "MNv4.R3" | "MNv5.R3" | "MNv6.R3" => row.remove("Kods"),
+        "AIISv1.R" => row.remove("SamKods"),
+        "ZSLv1.Row" => row.remove("NsKods"),
+        "HKSv1.Row" => row.remove("CitsPersonasRegNumurs"),
+        "DAC7v1.TinCode" => row.remove("TinCode"),
+        _ => None,
+    };
+    row.retain(|key, _| {
+        !matches!(key.as_str(), "UID" | "Saturs" | "FileContent")
+            && !["PersonasKods", "PersKods", "NmrKods", "NMRKods"]
+                .iter()
+                .any(|suffix| key.ends_with(suffix))
+    });
+    Some(())
+}
+
 // Reviewed required and optional output keys. An upstream schema change cannot
 // silently expose personal codes, even in nested tax-book rows.
-pub(super) fn for_model(model: &str) -> Option<(&'static str, &'static str)> {
+fn for_model(model: &str) -> Option<(&'static str, &'static str)> {
     const DOC: (&str, &str) = (
         "Id DokumentaVeids Izveidots StatussId Statuss IrBridinajumi",
         "Iesniegts DokumentaVersija PeriodsNo PeriodsLidz Papildinformacija VarIesniegt VarDzest IrSanemtasAtbildes Arhivets",

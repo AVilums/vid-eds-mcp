@@ -24,18 +24,22 @@ impl Catalog {
             .ok_or(Error::Swagger)
     }
 
-    pub(super) fn check_content_route(&self, code: &str) -> Result<(), Error> {
+    pub(super) fn content_schema(&self, code: &str) -> Result<&Value, Error> {
         let key = format!("GET /api/doc/{code}/{{id}}");
         let op = self.operations.get(&key).ok_or(UNSUPPORTED_CONTENT)?;
         if !self.content_contract(&op.spec, code) {
             return Err(Error::Swagger);
         }
-        Ok(())
+        Ok(&op.spec["responses"]["200"]["schema"])
     }
 
-    pub(super) fn content_contract(&self, op: &Value, code: &str) -> bool {
-        let model = &op["responses"]["200"]["schema"]["$ref"];
-        has_document_id(op) && model_matches(code, model) && self.object_model(model)
+    fn content_contract(&self, op: &Value, code: &str) -> bool {
+        let reference = &op["responses"]["200"]["schema"]["$ref"];
+        has_document_id(op)
+            && model_matches(code, reference)
+            && self.model(reference).is_some_and(|model| {
+                model["type"] == "object" && model["properties"]["Id"]["type"] == "integer"
+            })
     }
 
     fn build_schema(&self, key: &str, op: &Value) -> Option<Value> {

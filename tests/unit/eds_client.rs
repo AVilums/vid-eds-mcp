@@ -218,7 +218,7 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
             {"name":"izlaistIerakstus","in":"query","type":"integer","required":false}
           ],"responses":{"200":{"schema":{"type":"array","items":{"$ref":"#/definitions/Officials.Official"}}}}}},
           "/api/doc/futurev9/{id}":{"get":{"parameters":[{"name":"id","type":"integer","required":true,"in":"path"}],"responses":{"200":{"schema":{"$ref":"#/definitions/Futurev9.Body"}}}}}
-        },"definitions":{"Futurev9.Body":{"type":"object"},"Officials.Official":{"properties":{
+        },"definitions":{"Futurev9.Body":{"type":"object","properties":{"Id":{"type":"integer"},"R1_1":{"type":"number"}}},"Officials.Official":{"properties":{
             "VardsUzvards":{"type":"string"},"AmataKods":{"type":"string"},"AmataNosaukums":{"type":"string"},
             "DatumsNo":{"type":"string"},"PersonasKods":{"type":"string"}
         }}}}).to_string();
@@ -230,7 +230,7 @@ fn native_read_round_trip_filters_personal_data_and_caches_spec() {
             ),
             (
                 "GET /api/doc/futurev9/42",
-                r#"{"R1_1":1.20,"Rows":[{"Saturs":"private"}]}"#,
+                r#"{"Id":42,"R1_1":1.20,"Rows":[{"Saturs":"private"}]}"#,
             ),
         ] {
             peer.expect(route, None);
@@ -279,7 +279,10 @@ fn document_fixture() -> (Value, Value) {
         "/api/doc/{id}":{"get":{"parameters":params,"responses":{"200":{"schema":{"$ref":"#/definitions/Documents.Dokuments"}}}},"delete":{"parameters":params,"responses":{"204":{}}}},
         "/api/doc/{id}/validate":{"get":{"parameters":params,"responses":{"202":{}}}},
         "/api/doc/mnv6/{id}":{"get":{"parameters":params,"responses":{"200":{"schema":{"$ref":"#/definitions/MNv6.Body"}}}}}
-    },"definitions":{"MNv6.Body":{"type":"object"},"Documents.Dokuments":{"properties":props}}});
+    },"definitions":{"MNv6.Body":{"type":"object","properties":{
+        "Id":{"type":"integer"},"Notes":{"type":"string"},
+        "Rows":{"type":"array","items":{"$ref":"#/definitions/MNv6.Row"}}
+    }},"MNv6.Row":{"properties":{"Saturs":{"type":"string","format":"byte"},"FileContent":{"type":"string"},"Amount":{"type":"number"}}},"Documents.Dokuments":{"properties":props}}});
     (doc, spec)
 }
 
@@ -287,7 +290,7 @@ fn deletion(scenario: &str) -> Result<Value, Error> {
     let (doc, spec) = document_fixture();
     let details = "GET /api/doc/42";
     let content = "GET /api/doc/mnv6/42";
-    let form = json!({"Saturs":"private","Summa":1});
+    let form = json!({"Id":42,"Saturs":"private","Summa":1});
     let mut second = doc.clone();
     if scenario == "revoked" {
         second["VarDzest"] = json!(false)
@@ -497,12 +500,56 @@ fn transport_diagnostics_preserve_unrelated_errors() {
 }
 
 #[test]
+fn wrong_or_missing_form_id_blocks_content_attachments_and_deletion() {
+    let (doc, spec) = document_fixture();
+    let (http, server) = loopback(move |mut peer| {
+        let path = "GET /api/doc/mnv6/42";
+        for body in [r#"{"Id":43}"#, r#"{"Id":"42"}"#, r#"{"Notes":"private"}"#] {
+            peer.expect(path, None);
+            peer.reply(200, body);
+        }
+        peer.expect("GET /api/doc?id=42&atgrieztIerakstus=1", None);
+        peer.reply(200, r#"[{"Id":42,"DokumentaVersija":"MNv6"}]"#);
+        peer.expect(path, None);
+        peer.reply(200, r#"{"Id":43}"#);
+        peer.expect("GET /api/doc/42", None);
+        peer.reply(200, &doc.to_string());
+        peer.expect(path, None);
+        peer.reply(200, r#"{"Id":43}"#);
+    });
+    let eds = Eds {
+        http,
+        catalog: Catalog::parse(spec.to_string().as_bytes()).unwrap().into(),
+        ..Eds::new(Settings {
+            key: Some("dummy".into()),
+            deletion_enabled: true,
+            ..Settings::default()
+        })
+    };
+    for _ in 0..3 {
+        assert!(matches!(
+            eds.read("GET /api/doc/mnv6/{id}", json!({"id":42})),
+            Err(Error::InvalidResponse)
+        ));
+    }
+    assert!(matches!(
+        eds.list_document_attachments(42),
+        Err(Error::InvalidResponse)
+    ));
+    assert!(matches!(
+        eds.preview_action(DELETE, &json!({"id":42})),
+        Err(Error::InvalidResponse)
+    ));
+    server.join().unwrap();
+}
+
+#[test]
 fn document_content_limits_apply_after_removing_embedded_files() {
     let (http, server) = loopback(|mut peer| {
         let large = "A".repeat(DEFAULT_JSON_LIMIT);
         for (index, body) in [
-            json!({"Rows":[{"Saturs":large,"FileContent":large,"Amount":42}]}),
-            json!({"Notes":large}),
+            json!({"Id":42,"Rows":[{"Saturs":large,"FileContent":large,"Amount":42}]}),
+            json!({"Id":42,"Notes":large}),
         ]
         .into_iter()
         .enumerate()
@@ -525,7 +572,7 @@ fn document_content_limits_apply_after_removing_embedded_files() {
         })
     };
     let form = eds.get_document_content(42).unwrap();
-    assert_eq!(form["content"], json!({"Rows":[{"Amount":42}]}));
+    assert_eq!(form["content"], json!({"Id":42,"Rows":[{"Amount":42}]}));
     assert!(matches!(eds.get_document_content(42), Err(Error::TooLarge)));
     server.join().unwrap();
 }

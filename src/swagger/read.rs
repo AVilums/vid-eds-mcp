@@ -1,4 +1,4 @@
-//! Convert Swagger 2 path/query parameters into a closed input object.
+//! Translate Swagger read parameters and project responses onto their declared models.
 use super::{Catalog, check_constraints};
 use serde_json::{Value, json};
 
@@ -49,31 +49,35 @@ pub fn query(input: &Value) -> Option<Vec<(&str, String)>> {
 }
 
 impl Catalog {
-    /// Keep only reviewed properties of documented models, including nested rows.
+    /// Discard undocumented fields before applying the caller's policy at each object.
     pub fn filter_response(
         &self,
         rule: &Value,
         value: &mut Value,
-        policy: fn(&str) -> Option<(&str, &str)>,
+        policy: &mut impl FnMut(&str, &mut serde_json::Map<String, Value>) -> Option<()>,
     ) -> Option<()> {
+        // VID wraps some referenced rows in a single annotated allOf.
+        let rule = match rule.get("allOf") {
+            Some(parts) => {
+                let [part] = parts.as_array()?.as_slice() else {
+                    return None;
+                };
+                part
+            }
+            None => rule,
+        };
         if let Some(reference) = rule.get("$ref") {
             let name = reference.as_str()?.strip_prefix("#/definitions/")?;
             let fields = self.definitions.get(name)?.get("properties")?.as_object()?;
-            let (required, optional) = policy(name)?;
             let map = value.as_object_mut()?;
+            map.retain(|key, _| fields.contains_key(key));
+            policy(name, map)?;
+            // Only the attachment reader can extract bytes, never ordinary JSON.
             map.retain(|key, _| {
-                fields.contains_key(key)
-                    && required
-                        .split_ascii_whitespace()
-                        .chain(optional.split_ascii_whitespace())
-                        .any(|k| k == key)
+                let field = &fields[key];
+                !matches!(field["format"].as_str(), Some("byte" | "binary"))
+                    && !matches!(field["items"]["format"].as_str(), Some("byte" | "binary"))
             });
-            if required
-                .split_ascii_whitespace()
-                .any(|k| map.get(k).is_none_or(Value::is_null))
-            {
-                return None;
-            }
             for (k, v) in map {
                 if !v.is_null() {
                     self.filter_response(&fields[k], v, policy)?;

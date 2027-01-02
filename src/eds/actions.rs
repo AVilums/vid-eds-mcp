@@ -130,10 +130,7 @@ impl Eds {
             .and_then(content_route)
             .ok_or(Error::InvalidResponse)?;
         // Compare the entire form including file bytes, without storing it in the preview.
-        let form = self.full_form(&self.form_path(id, &code)?)?;
-        if form.as_object().is_none_or(|o| o.is_empty()) {
-            return Err(Error::InvalidResponse);
-        }
+        let (_, form) = self.full_form(id, &code)?;
         let mut hash = digest::Context::new(&SHA256);
         hash.update(details.to_string().as_bytes());
         hash.update(form.to_string().as_bytes());

@@ -145,7 +145,7 @@ fn response_filter_preserves_precision_and_drops_unknown_fields() {
     let rule = json!({"$ref":"#/definitions/Reports.TaxiCarriages.Result"});
     let mut data:Value=serde_json::from_str(r#"{"Parvadajumi":[{"BrauksanasMaksa":123456789012345.67,"AutovaditajaPersonasKods":"private","NewField":"private","Unexpected":"private"}]}"#).unwrap();
     catalog
-        .filter_response(&rule, &mut data, for_model)
+        .filter_response(&rule, &mut data, &mut fields::report)
         .unwrap();
     assert_eq!(
         data.to_string(),
@@ -158,7 +158,7 @@ fn response_filter_preserves_precision_and_drops_unknown_fields() {
     ] {
         assert!(
             catalog
-                .filter_response(&rule, &mut malformed, for_model)
+                .filter_response(&rule, &mut malformed, &mut fields::report)
                 .is_none()
         );
     }
@@ -184,42 +184,48 @@ fn audit_read_contracts() {
     let bytes = std::fs::read(".local/swagger.json").unwrap();
     let catalog = Catalog::parse(&bytes).unwrap();
     let spec: Value = serde_json::from_slice(&bytes).unwrap();
-    // Document reads strip these fields by name. Review new binary fields before release.
-    for (model, definition) in spec["definitions"].as_object().unwrap() {
-        if let Some(fields) = definition["properties"].as_object() {
-            for (key, field) in fields {
-                if field["format"] == "byte" || field["items"]["format"] == "byte" {
-                    assert!(
-                        matches!(key.as_str(), "Saturs" | "FileContent"),
-                        "{model}.{key}"
-                    );
+    // Build both sides independently of the runtime filters. A missing business
+    // field must fail this audit just as an unexpected private field would.
+    fn example(rule: &Value, defs: &Value) -> (Value, Value) {
+        if let Some(parts) = rule["allOf"].as_array() {
+            assert_eq!(parts.len(), 1);
+            return example(&parts[0], defs);
+        }
+        if let Some(reference) = rule["$ref"].as_str() {
+            let model = reference.strip_prefix("#/definitions/").unwrap();
+            let mut raw = json!({"Undocumented":"private"});
+            let mut expected = json!({});
+            for (key, prop) in defs[model]["properties"].as_object().unwrap() {
+                let (input, output) = example(prop, defs);
+                raw[key] = input;
+                let hidden = key.ends_with("PersonasKods")
+                    || key.ends_with("PersKods")
+                    || key.to_ascii_lowercase().ends_with("nmrkods")
+                    || matches!(
+                        key.as_str(),
+                        "UID" | "SamKods" | "NsKods" | "TinCode" | "CitsPersonasRegNumurs"
+                    )
+                    || (model.starts_with("MNv") && model.ends_with(".R3") && key == "Kods")
+                    || prop["format"] == "byte"
+                    || prop["items"]["format"] == "byte";
+                if !hidden {
+                    expected[key] = output;
                 }
             }
+            return (raw, expected);
         }
-    }
-    fn example(rule: &Value, defs: &Value) -> Value {
-        if let Some(name) = rule["$ref"].as_str() {
-            return example(&defs[name.strip_prefix("#/definitions/").unwrap()], defs);
-        }
-        match rule["type"].as_str().unwrap() {
-            "object" => {
-                let mut value = json!({"Undocumented":"private"});
-                for (key, prop) in rule["properties"].as_object().unwrap() {
-                    value[key] = if key.ends_with("PersonasKods") {
-                        json!("private")
-                    } else {
-                        example(prop, defs)
-                    };
-                }
-                value
+        let value = match rule["type"].as_str().unwrap() {
+            "array" => {
+                let (raw, expected) = example(&rule["items"], defs);
+                return (json!([raw]), json!([expected]));
             }
-            "array" => json!([example(&rule["items"], defs)]),
             "integer" => json!(1),
             "boolean" => json!(false),
             "number" => json!(1.25),
             "string" => json!("example"),
             _ => panic!("unsupported field"),
-        }
+        };
+        (value.clone(), value)
     }
     let mut count = 0;
     for (key, operation) in &catalog.operations {
@@ -241,17 +247,21 @@ fn audit_read_contracts() {
             };
         }
         prepare(key, s, &mut input).unwrap_or_else(|e| panic!("{key} {e}"));
-        if let Route::Content(code) = Route::parse(key) {
-            assert!(catalog.content_contract(op, code), "{key}");
-            continue;
-        }
         let rule = &op["responses"]["200"]["schema"];
-        let mut value = example(rule, &spec["definitions"]);
-        catalog
-            .filter_response(rule, &mut value, for_model)
-            .unwrap_or_else(|| panic!("{key}"));
-        let out = page(key, &input, value).unwrap();
-        assert!(!out.to_string().contains("private"), "{key}");
+        let (mut value, expected) = example(rule, &spec["definitions"]);
+        if let Route::Content(code) = Route::parse(key) {
+            assert_eq!(catalog.content_schema(code).unwrap(), rule);
+            catalog
+                .filter_response(rule, &mut value, &mut fields::form)
+                .unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(value["Id"], 1, "{key}");
+        } else {
+            catalog
+                .filter_response(rule, &mut value, &mut fields::report)
+                .unwrap_or_else(|| panic!("{key}"));
+        }
+        assert_eq!(value, expected, "{key}");
+        page(key, &input, value).unwrap();
     }
     assert!(
         count >= 86,

@@ -11,6 +11,8 @@
 | Priekšskatījums | Melnraksta laukus serveris pārbauda lokāli pēc VID shēmas. Ja ieslēgta dzēšana, tās priekšskatījumam serveris no VID nolasa dokumenta datus un saturu. |
 | Apstiprināta darbība | Melnraksta izveidei serveris nosūta VID ievadītos datus. Pārbaudei vai dzēšanai izmanto dokumenta identifikatoru. Pirms dzēšanas serveris vēlreiz nolasa dokumentu. Dokumenta iesniegšanu veic pats EDS. |
 
+Pārskatos un dokumentu sarakstos serveris atgriež tikai iepriekš atlasītus laukus. Veidlapu saturā tas izlaiž Swagger shēmā neaprakstītus laukus, dokumenta UID, nodokļu maksātāja kodu (`NmrKods`) un atpazītos personas kodu laukus. Dati joprojām var saturēt vārdus, kontaktinformāciju, kontu numurus, darījumu partneru identifikatorus un brīvi ievadītu tekstu. Pielikumu sarakstā var redzēt failu nosaukumus. Lai saņemtu pašu failu - tas ir jāpieprasa atsevišķi.
+
 MCP klients var nosūtīt rīku argumentus un atbildes modeļa pakalpojuma sniedzējam. Pirms darba ar personas datiem pārbaudi klienta, modeļa un servera uzturētāja piekļuves un glabāšanas noteikumus. Iegūsti tikai uzdevumam vajadzīgos datus. Neievadi piekļuves talonus vai atslēgas sarunā ar modeli.
 
 ## Glabāšana un dzēšana

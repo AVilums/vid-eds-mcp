@@ -21,15 +21,17 @@ fn audit_snapshot() {
         .map(String::as_str)
         .collect();
 
-    assert_eq!(
-        missing,
-        [
-            "DELETE /api/auth",
-            "GET /api/doc/{id}/submit",
-            "POST /api/auth",
-            "POST /api/auth/refresh"
-        ]
-    );
+    let mut expected = vec![
+        "DELETE /api/auth",
+        "GET /api/doc/{id}/submit",
+        "POST /api/auth",
+        "POST /api/auth/refresh",
+    ];
+    // Newer catalogs also expose synchronous submission. Both stay unsupported.
+    if catalog.operations.contains_key("POST /api/doc/{id}/submit") {
+        expected.push("POST /api/doc/{id}/submit");
+    }
+    assert_eq!(missing, expected);
     for key in [VALIDATE, DELETE] {
         let schema = catalog.input_schema(key).unwrap();
         crate::swagger::validate(schema, &json!({"id":42})).unwrap();
@@ -39,7 +41,7 @@ fn audit_snapshot() {
     for op in catalog
         .operations
         .keys()
-        .filter(|op| op.starts_with("POST /api/doc/"))
+        .filter(|op| matches!(crate::eds::Route::parse(op), crate::eds::Route::Draft(_)))
     {
         let schema = catalog
             .input_schema(op)

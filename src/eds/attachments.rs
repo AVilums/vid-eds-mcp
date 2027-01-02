@@ -1,4 +1,5 @@
 use super::{Eds, Error};
+use crate::swagger::Catalog;
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -28,10 +29,9 @@ pub struct Attachments {
 
 impl Eds {
     pub fn list_document_attachments(&self, id: i32) -> Result<Attachments, Error> {
-        let (_, path) = self.listed_form_path(id)?;
-        let form = self.full_form(&path)?;
-        let mut attachments = Vec::new();
-        collect(form, &mut attachments)?;
+        let (_, code) = self.listed_form(id)?;
+        let (schema, mut form) = self.full_form(id, &code)?;
+        let attachments = collect(self.catalog()?, schema, &mut form)?;
         Ok(Attachments { id, attachments })
     }
 
@@ -74,7 +74,7 @@ impl Attachments {
 
 #[derive(serde::Deserialize)]
 struct FileData {
-    #[serde(rename = "Nosaukums", alias = "FileName")]
+    #[serde(rename = "Nosaukums", alias = "FileName", alias = "DokDatnesNos")]
     filename: Option<String>,
     #[serde(rename = "Hash")]
     hash: Option<String>,
@@ -111,27 +111,27 @@ impl FileData {
     }
 }
 
-fn collect(value: Value, files: &mut Vec<Attachment>) -> Result<(), Error> {
-    match value {
-        Value::Array(items) => items.into_iter().try_for_each(|item| collect(item, files)),
-        Value::Object(fields) => {
-            let vat = fields.contains_key("FileContent") || fields.contains_key("FileName");
-            let standard = fields.contains_key("Saturs")
-                || (fields.contains_key("Nosaukums")
-                    && (fields.contains_key("UID") || fields.contains_key("Hash")));
-            if vat || standard {
-                let file: FileData = serde_json::from_value(Value::Object(fields))
-                    .map_err(|_| Error::InvalidResponse)?;
-                files.push(file.attachment()?);
-                Ok(())
-            } else {
-                fields
-                    .into_values()
-                    .try_for_each(|item| collect(item, files))
+fn collect(catalog: &Catalog, schema: &Value, form: &mut Value) -> Result<Vec<Attachment>, Error> {
+    let mut files = Vec::new();
+    catalog
+        .filter_response(schema, form, &mut |model, row| {
+            if matches!(
+                model,
+                "Shared.FileUpload.FileData"
+                    | "Shared.FileUpload.FileDataWithContent"
+                    | "Shared.AttachmentFiles.AttachmentFile"
+                    | "Vid.Eds.BusinessLogic.DocTypeDefs.CommonVatRefund.VatRefoundAdditionalFile"
+            ) {
+                let file: FileData =
+                    serde_json::from_value(Value::Object(std::mem::take(row))).ok()?;
+                if file.filename.is_some() || file.hash.is_some() || file.blob.is_some() {
+                    files.push(file.attachment().ok()?);
+                }
             }
-        }
-        _ => Ok(()),
-    }
+            Some(())
+        })
+        .ok_or(Error::InvalidResponse)?;
+    Ok(files)
 }
 
 #[cfg(test)]
